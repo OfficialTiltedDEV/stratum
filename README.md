@@ -9,7 +9,7 @@ self-hosted web app.** Plain Python 3, no dependencies; ffmpeg optional.
 
 On a Debian, Ubuntu, Fedora, Arch or openSUSE server (systemd), run:
 
-    wget -qO- https://raw.githubusercontent.com/OWNER/REPO/main/get.sh | sudo sh
+    wget -qO- https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh | sudo sh
 
 Then open `http://SERVER-IP:8088`. Run the same command again later to update: your accounts, shares
 and files are kept.

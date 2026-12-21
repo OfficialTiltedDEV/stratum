@@ -1,9 +1,9 @@
 #!/bin/sh
 # Stratum one-line installer. On the server, run:
-#   wget -qO- https://raw.githubusercontent.com/OWNER/REPO/main/get.sh | sudo sh
+#   wget -qO- https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh | sudo sh
 # Running it again updates Stratum; your accounts, shares and files are kept.
 set -e
-REPO=${STRATUM_REPO:-OWNER/REPO}
+REPO=${STRATUM_REPO:-OfficialTiltedDEV/stratum}
 BRANCH=${STRATUM_BRANCH:-main}
 [ "$(id -u)" -eq 0 ] || { echo "Please run with sudo:  wget -qO- https://raw.githubusercontent.com/$REPO/$BRANCH/get.sh | sudo sh"; exit 1; }
 TMP=$(mktemp -d)
