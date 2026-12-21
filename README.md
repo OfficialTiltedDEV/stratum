@@ -64,8 +64,9 @@ If your server was installed before the `update` command existed, run this once 
   disk, disk almost full, CPU overheating, stopped service, degraded RAID, restart needed) on the
   dashboard, the tablet, and as push notifications on your phone. Admins can dismiss an alert with its **×**: it stays
   hidden (and stops phone reminders) until it changes, gets worse or clears, and can be shown again.
-- **Hardware video encoding**: uses Intel Quick Sync (VA-API) for live conversion when available,
-  and falls back to the CPU automatically.
+- **Hardware video encoding**: uses an NVIDIA graphics card (decoding and encoding on the card, so
+  4K HEVC/10-bit films are easy) or Intel Quick Sync (VA-API) for live conversion, and falls back to
+  the CPU automatically. For NVIDIA, install the driver once with `sudo stratum nvidia`.
 - **Automatic security updates**: turned on by the installer on Debian/Ubuntu, with status on the
   dashboard and *Install updates now* / *Restart server* buttons for admins.
 - **Electricity cost meter**: measured CPU power plus an allowance for the rest of the PC, priced with

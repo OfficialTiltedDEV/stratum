@@ -235,7 +235,7 @@ transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES
 
 # Hardware video encoding (Intel Quick Sync / AMD through VA-API). Detected once at start-up by
 # actually encoding a few test frames, so it's only used when it really works.
-HW = {"checked": False, "vaapi": None, "status": "not checked yet"}
+HW = {"checked": False, "vaapi": None, "nvenc": False, "status": "not checked yet"}
 
 
 def detect_hw():
@@ -245,6 +245,20 @@ def detect_hw():
     if not FFMPEG:
         HW.update(checked=True, vaapi=None, status="ffmpeg is not installed")
         return HW
+    # NVIDIA first: it decodes HEVC/10-bit 4K on the card as well, which Intel Quick Sync before 7th gen can't
+    if os.path.exists("/dev/nvidiactl"):
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+               "-frames:v", "10", "-c:v", "h264_nvenc", "-f", "null", "-"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                HW.update(checked=True, vaapi=None, nvenc=True,
+                          status="active: NVIDIA graphics card (decoding and H.264 encoding on the card)")
+                return HW
+            nv_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+        except (OSError, subprocess.TimeoutExpired) as e:
+            nv_err = str(e)
+        print("hardware video: NVIDIA card found but NVENC failed:", nv_err[:200], flush=True)
     devices = sorted(glob.glob("/dev/dri/renderD*"))
     if not devices:
         HW.update(checked=True, vaapi=None, status="no graphics device found (/dev/dri)")
@@ -294,12 +308,17 @@ def transcode_command(path, k, start, info, hw=True):
                       "-f", "mp3", "pipe:1"], "audio/mpeg", False
     info = info or {}
     copy = info.get("vcodec") == "h264" and info.get("pix_fmt") in ("yuv420p", "yuvj420p")
-    use_hw = bool(hw and not copy and HW.get("vaapi"))
-    if use_hw:
+    use_hw = bool(hw and not copy and (HW.get("nvenc") or HW.get("vaapi")))
+    if use_hw and HW.get("nvenc"):
+        cmd[5:5] = ["-hwaccel", "cuda"]  # decode on the card (falls back to the CPU by itself if it can't)
+    elif use_hw:
         cmd[5:5] = ["-vaapi_device", HW["vaapi"]]  # before the input
     cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
     if copy:
         cmd += ["-c:v", "copy"]  # only the container changes: very cheap
+    elif use_hw and HW.get("nvenc"):
+        cmd += ["-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p4",
+                "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high", "-g", "50", "-bf", "0"]
     elif use_hw:
         # decode on the CPU, scale, then encode on the GPU's video engine
         cmd += ["-vf", "scale='min(1920,iw)':-2,format=nv12,hwupload", "-c:v", "h264_vaapi",
