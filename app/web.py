@@ -14,7 +14,7 @@ import zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, files, health, media, stats, terminal
+from . import VERSION, fans, files, health, media, stats, terminal
 from .hls import HlsBusy
 from .nowplaying import device_name
 from .files import PathError
@@ -114,6 +114,8 @@ ROUTES = {
     ("POST", "/api/admin/notify"): ("notify_save", "admin"),
     ("POST", "/api/admin/notify/test"): ("notify_test", "admin"),
     ("POST", "/api/admin/action"): ("admin_action", "admin"),
+    ("GET", "/api/fans"): ("fans_get", "user"),
+    ("POST", "/api/admin/fans"): ("fans_save", "admin"),
     ("GET", "/api/admin/storage"): ("storage_get", "admin"),
     ("POST", "/api/admin/storage"): ("storage_request", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
@@ -743,6 +745,28 @@ class Handler(BaseHTTPRequestHandler):
         print(f"action: admin '{self.user['name']}' requested '{action}'", flush=True)
         self._json({"ok": True, "queued": action})
 
+    # ---------------------------------------------------- fans
+
+    def fans_get(self):
+        data = fans.summary()
+        data["control"] = fans.status(self.app.store.dir)
+        data["settings"] = self.app.store.config.data.get("fans") or {}
+        data["floor"], data["hot"] = fans.FLOOR, fans.HOT
+        self._json(data)
+
+    def fans_save(self):
+        b = self._body_json()
+        s = fans.summary()
+        try:
+            clean = fans.validate(b.get("fans") or {}, {p["id"] for p in s["pwms"]}, {t["id"] for t in s["temps"]})
+        except (ValueError, TypeError) as e:
+            raise HttpError(400, str(e))
+        with self.app.store.lock:
+            self.app.store.config.data["fans"] = clean
+            self.app.store.config.save()
+        print(f"fans: admin '{self.user['name']}' changed fan settings: {clean}", flush=True)
+        self.fans_get()
+
     # ---------------------------------------------------- disks
 
     def storage_get(self):
@@ -1057,6 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
             e = self.app.energy.summary()
             data["energy"] = {k: e[k] for k in ("watts", "measured", "currency", "price_now", "today", "month",
                                                  "prices_today", "hour_now", "cheapest")}
+        data["fans"] = [{"label": f["label"], "rpm": f["rpm"]} for f in fans.summary()["fans"] if f["rpm"] is not None]
         if self.app.devices and self.app.devices.enabled():
             devs = self.app.devices.list()
             data["devices"] = {"online": sum(1 for v in devs if v["online"]),

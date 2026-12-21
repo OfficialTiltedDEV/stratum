@@ -74,6 +74,8 @@ If your server was installed before the `update` command existed, run this once 
   safely, all from the browser.
 - **Movie posters & information**: title, year, poster, description and rating from TMDB (free key)
   or Wikipedia (no key), read from file names like `Batman.Begins.2005.1080p.mkv`.
+- **Fans**: live fan speeds and temperatures, an alert if a fan stops, and optional fan control
+  (fixed speed or temperature curve) with safety limits.
 - **Now playing everywhere**: playback through VLC on the network drive or the TV's media player is
   noticed too, and the tablet switches to a full-screen poster view while something plays.
 
@@ -285,6 +287,20 @@ which media files the network drive and the TV media server have open. Name your
 **Administration → Network devices** to see "LG TV" instead of an address. For the TV media server the
 position is an estimate from when playback started.
 
+## Fans
+
+**System → Fans** shows every fan Linux can see, with live speed (RPM), history and temperatures. If a fan
+that was spinning stops, you get a **critical alert** (dashboard, tablet and phone).
+
+**No fans listed?** Many motherboards (Gigabyte especially) hide the sensor chip until its driver is
+loaded with a special option. Admins can click **Detect fan sensors**: Stratum tries the usual drivers
+(`nct6775`, `it87`) and keeps the one that works at every start-up. Some boards don't expose fans at all.
+
+**Fan control** (admins), per fan: *Automatic* (the motherboard decides, the default), *Fixed* (one speed)
+or *Curve* (speed from a temperature). Safety, enforced by the controller (`stratum-fans.service`):
+never below 20%; every controlled fan at 100% if the CPU reaches 85 °C or a temperature can't be read;
+when the controller stops, fans go back to the motherboard.
+
 ## Electricity cost
 
 **Administration → Electricity price**: choose your price area (Norway NO1–NO5 from hvakosterstrommen.no,
@@ -383,4 +399,5 @@ same sign-in cookie.
 | ![Admin](docs/screenshots/8-admin.png) | ![Upload resume](docs/screenshots/10-upload-retry.png) |
 | ![Tablet display](docs/screenshots/22-panel-alerts.png) | ![Terminal](docs/screenshots/18-terminal.png) |
 | ![Disk health and updates](docs/screenshots/20-health-top.png) | ![Notifications](docs/screenshots/21-admin-alerts.png) |
-| ![Now playing on the tablet](docs/screenshots/24-panel-nowplaying.png) | ![Status light](docs/screenshots/25-status-light.png) |
+| ![Now playing on the tablet](docs/screenshots/31-panel-nowplaying-full.png) | ![Status light](docs/screenshots/25-status-light.png) |
+| ![Fans](docs/screenshots/34-fans.png) | ![Disks](docs/screenshots/29-disks.png) |

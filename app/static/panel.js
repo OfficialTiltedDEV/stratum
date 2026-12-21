@@ -188,8 +188,10 @@ function render(s) {
   const pill = $('#alert-pill');
   pill.textContent = al.length ? `${al.length} ALERT${al.length > 1 ? 'S' : ''}` : '';
   pill.className = 'alert-pill' + (crit ? ' crit' : warn ? ' warn' : al.length ? ' info' : '');
-  $('#temps').innerHTML = disks + raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
-     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid || disks ? '' : '<div class="none">no sensors</div>'));
+  const fanRows = (s.fans || []).filter(f => f.rpm > 0 || (s.fans || []).length <= 3).slice(0, 3).map(f => `<div class="it">
+     <span class="led ${f.rpm > 0 ? '' : 'bad'}"></span><span>${esc(f.label)}</span><b>${f.rpm} rpm</b></div>`).join('');
+  $('#temps').innerHTML = disks + fanRows + raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
+     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid || disks || fanRows ? '' : '<div class="none">no sensors</div>'));
   // bottom of the System tile: what's playing, or cost / price / devices
   const kr = c => (c || '').toLowerCase() === 'nok' || (c || '').toLowerCase() === 'sek' ? 'kr' : (c || '');
   const now = s.now || [], e = s.energy, dv = s.devices;

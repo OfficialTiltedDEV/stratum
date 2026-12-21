@@ -68,8 +68,13 @@ def main():
     sub.add_parser("collect", help="(root) refresh disk health and update status")
     sub.add_parser("actions", help="(root) run actions requested from the web page")
     sub.add_parser("watch", help="(root) notice playback through the network drive and TV media server")
+    sub.add_parser("fans", help="(root) apply the fan settings chosen in the web page")
 
     args = ap.parse_args()
+    if args.cmd == "fans":
+        from app import fans
+        fans.Controller(args.data).run()
+        return
     if args.cmd == "watch":
         from app import watcher
         watcher.run(args.data)

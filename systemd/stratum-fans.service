@@ -1,0 +1,21 @@
+[Unit]
+Description=Stratum: fan control (only fans an admin set to fixed or curve; safety limits built in)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py --data /var/lib/stratum fans
+Restart=always
+RestartSec=5
+# On stop, the controller hands every fan back to the motherboard.
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/stratum
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

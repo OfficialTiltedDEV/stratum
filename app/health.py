@@ -195,7 +195,7 @@ def collect(data_dir):
 # The web app asks for an action by creating a file in <data>/actions/. A systemd path unit
 # notices it and runs `stratum.py actions` as root, which does only these fixed jobs.
 
-ACTIONS = ("refresh", "update", "reboot")
+ACTIONS = ("refresh", "update", "reboot", "fans-detect")
 
 
 def request_action(data_dir, name):
@@ -282,6 +282,13 @@ def run_actions(data_dir):
         return
     log = []
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
+    if "fans-detect" in wanted:
+        from . import fans
+        log.append(f"[{stamp()}] Looking for fan sensors")
+        try:
+            fans.detect(log)
+        except Exception as e:
+            log.append(f"Fan detection failed: {e}")
     if "update" in wanted:
         log.append(f"[{stamp()}] Installing updates")
         if shutil.which("apt-get"):

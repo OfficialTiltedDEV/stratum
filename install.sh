@@ -144,12 +144,13 @@ else
 fi
 
 install -m 0644 /opt/stratum/stratum.service /etc/systemd/system/stratum.service
-for u in stratum-collect.service stratum-collect.timer stratum-actions.path stratum-actions.service stratum-watch.service; do
+for u in stratum-collect.service stratum-collect.timer stratum-actions.path stratum-actions.service stratum-watch.service stratum-fans.service; do
   install -m 0644 "/opt/stratum/systemd/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable stratum >/dev/null 2>&1
-systemctl enable --now stratum-collect.timer stratum-actions.path stratum-watch.service >/dev/null 2>&1
+systemctl enable --now stratum-collect.timer stratum-actions.path stratum-watch.service stratum-fans.service >/dev/null 2>&1
+systemctl restart stratum-fans.service >/dev/null 2>&1 || true
 systemctl restart stratum-watch.service >/dev/null 2>&1 || true
 systemctl restart stratum
 systemctl start --no-block stratum-collect.service

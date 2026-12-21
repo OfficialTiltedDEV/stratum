@@ -6,7 +6,7 @@ import threading
 import time
 import urllib.request
 
-from . import health, stats
+from . import fans as fanmod, health, stats
 from .store import JsonFile
 
 CHECK_EVERY = 60          # seconds
@@ -30,6 +30,8 @@ class Alerts:
         self.lock = threading.Lock()
         self.file = JsonFile(os.path.join(store.dir, "alerts.json"), lambda: {"active": {}, "history": []})
         self.hot_since = None
+        self.fan_seen = {}   # fan id -> last time it was spinning
+        self.fan_zero = {}   # fan id -> when it stopped
 
     # ---------------------------------------------------------- settings
     def settings(self):
@@ -100,6 +102,19 @@ class Alerts:
             if r["degraded"]:
                 found["raid:" + r["name"]] = ("crit", f"RAID degraded: {r['name']}",
                                               f"{r['name']} ({r['level']}) is missing a disk: {r['health']}.")
+        now = time.time()
+        for f in fanmod.summary()["fans"]:
+            if f["rpm"] is None:
+                continue
+            if f["rpm"] > 0:
+                self.fan_seen[f["id"]] = now
+                self.fan_zero.pop(f["id"], None)
+            elif now - self.fan_seen.get(f["id"], 0) < 7200:  # it was spinning within the last 2 hours
+                since = self.fan_zero.setdefault(f["id"], now)
+                if now - since >= 30:
+                    found["fan:" + f["id"]] = ("crit", f"Fan stopped: {f['label']}",
+                                               f"{f['label']} ({f['chip']}) is at 0 RPM. Check that it isn't blocked "
+                                               "and that its cable is plugged in. The CPU may overheat.")
         temps = stats.temperatures()
         cpu = next((t["celsius"] for t in temps if any(k in t["label"].lower()
                     for k in ("package", "x86_pkg", "tctl", "tdie"))), None)

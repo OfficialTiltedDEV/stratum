@@ -69,6 +69,7 @@ const SVG = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+  fan: '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s3 4 0 6l-2 1.5M14 12c4 0 7 1 7 4s-4 3-6 0l-1.5-2M12 14c0 4-1 7-4 7s-3-4 0-6l2-1.5M10 12c-4 0-7-1-7-4s4-3 6 0l1.5 2"/>',
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
 };
 const MARK = '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
@@ -164,7 +165,7 @@ function shell() {
     <div class="seg clock" id="tb-clock"></div>
    </header>
    <nav class="side">
-    <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}
+    <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}${link('fans', 'fan', 'Fans')}
     <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') : ''}
     <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
     <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
@@ -229,7 +230,7 @@ function navigate() {
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
-    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks};
+    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);
@@ -1259,6 +1260,101 @@ async function viewAdmin() {
       } catch (err) { fail(err); }
     }
   });
+}
+
+// ---------------------------------------------------------------- fans
+async function viewFans() {
+  view().innerHTML = pageHead('system / fans', 'Fans', '<span id="fn-sub">reading sensors…</span>',
+    ME.user.admin ? `<button id="fn-detect">${icon('refresh')} Detect fan sensors</button>` : '') +
+    '<div id="fn-safety"></div><div class="grid" id="fn-grid"></div><div id="fn-control"></div>';
+  const hist = {}, N = 60;
+  let timer, first = true, draft = null;
+  const tempCol = t => t >= 85 ? 'var(--bad)' : t >= 70 ? 'var(--warn)' : 'var(--text)';
+  const render = d => {
+    const c = d.control || {};
+    $('#fn-sub').innerHTML = `CPU ${d.cpu_temp != null ? `<b style="color:${tempCol(d.cpu_temp)}">${d.cpu_temp.toFixed(0)}°C</b>` : '—'} · ${d.fans.length} fan sensor(s) · control ${
+      Object.keys(d.settings).length ? (c.running ? '<span class="pill good">active</span>' : '<span class="pill warn">not running</span>') : '<span class="pill">motherboard (automatic)</span>'}`;
+    $('#fn-safety').innerHTML = c.running && c.safety ? `<div class="alert-box crit" style="margin-bottom:12px"><div class="al-icon">${icon('alert')}</div><div class="al-body">
+      <div class="al-k">safety override</div><div class="al-t">${esc(c.safety)}</div></div></div>` : '';
+    d.fans.forEach(f => { (hist[f.id] = hist[f.id] || []).push(f.rpm || 0); hist[f.id].splice(0, hist[f.id].length - N); });
+    const maxRpm = Math.max(1500, ...d.fans.map(f => Math.max(...(hist[f.id] || [0]))));
+    $('#fn-grid').innerHTML = (d.fans.length ? d.fans.map(f => {
+      const st = f.rpm == null ? ['no reading', ''] : f.rpm > 0 ? ['spinning', 'good'] : ['stopped / not connected', 'warn'];
+      return panel(`${icon('fan')} ${esc(f.label)}`, `<div class="row"><div class="big">${f.rpm ?? '—'}<small> rpm</small></div><span class="pill ${st[1]}">${st[0]}</span></div>
+        <div class="chart"><span class="lbl">${maxRpm} rpm</span>${chart([{data: hist[f.id], color: 'var(--accent)'}], maxRpm)}</div>
+        <div class="sub" style="margin-top:6px">${esc(f.chip)} · ${esc(f.id.split('/').pop())}</div>`, {cls: 'c4'});
+    }).join('') : `<div class="c12">${panel('No fan sensors found', `<div class="sub" style="line-height:1.7">Linux can't see any fans yet. On many motherboards
+      (Gigabyte especially) the sensor chip needs a driver loaded with a special option.${ME.user.admin ? ' Click <b>Detect fan sensors</b> above: it tries the usual drivers and keeps the one that works.' : ' Ask an admin to click Detect fan sensors.'}
+      Some boards don't expose fans to Linux at all; then only the BIOS can control them.</div>`)}</div>`) +
+      (d.temps.length ? `<div class="c12">${panel('Temperatures', `<table class="kv">${d.temps.map(t => `<tr><td>${esc(t.label)} <span class="sub">${esc(t.chip)}</span></td>
+        <td style="color:${tempCol(t.celsius)}">${t.celsius.toFixed(1)}°C</td></tr>`).join('')}</table>`)}</div>` : '');
+    if (ME.user.admin && d.pwms.length && (first || !draft)) drawControl(d);
+    first = false;
+  };
+  const drawControl = d => {
+    draft = JSON.parse(JSON.stringify(d.settings));
+    const sensors = [['cpu', `CPU${d.cpu_temp != null ? ' (' + d.cpu_temp.toFixed(0) + '°C now)' : ''}`], ...d.temps.map(t => [t.id, `${t.label} (${t.chip})`])];
+    const fanFor = p => d.fans.find(f => f.id === p.id.replace(/pwm(\d+)$/, 'fan$1'));
+    $('#fn-control').innerHTML = panel('Fan control', `<div class="sub" style="padding:12px 14px;border-bottom:1px solid var(--line)">
+       <b>Automatic</b> leaves the fan to the motherboard (as before). <b>Fixed</b> keeps one speed. <b>Curve</b> sets the speed from a temperature.
+       Safety: never below ${d.floor}%, and every controlled fan runs at 100% if the CPU reaches ${d.hot}°C or a temperature can't be read.
+       When Stratum's fan control stops, the motherboard takes over again.</div>
+      <table class="tbl"><tr><th>control</th><th>now</th><th>mode</th><th>setting</th></tr>${d.pwms.map(p => {
+        const cur = draft[p.id] || {mode: 'auto'}, f = fanFor(p), curve = cur.curve || [[40, 30], [60, 50], [75, 80], [85, 100]];
+        return `<tr data-p="${esc(p.id)}"><td><b>${esc(f ? f.label : 'Fan control ' + p.n)}</b><div class="sub">${esc(p.chip)} · pwm${p.n}${p.writable ? '' : ' · read-only here'}</div></td>
+          <td class="mono">${p.percent ?? '—'}%<div class="sub">${esc(p.mode)}</div></td>
+          <td><select data-k="mode"><option value="auto" ${cur.mode === 'auto' ? 'selected' : ''}>Automatic</option>
+            <option value="fixed" ${cur.mode === 'fixed' ? 'selected' : ''}>Fixed</option><option value="curve" ${cur.mode === 'curve' ? 'selected' : ''}>Curve</option></select></td>
+          <td>${cur.mode === 'fixed' ? `<div style="display:flex;gap:10px;align-items:center"><input type="range" data-k="percent" min="${d.floor}" max="100" value="${cur.percent || 50}" style="flex:1">
+              <b class="mono" data-show>${cur.percent || 50}%</b></div>`
+            : cur.mode === 'curve' ? `<div class="sub">temperature from <select data-k="sensor">${sensors.map(([v, l]) => `<option value="${esc(v)}" ${cur.sensor === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+              <div class="curve">${curve.map(([t, pc], i) => `<span><input type="text" data-c="${i}" data-x="t" value="${t}">°C → <input type="text" data-c="${i}" data-x="p" value="${pc}">%</span>`).join('')}</div>`
+            : '<span class="sub">the motherboard decides</span>'}</td></tr>`;
+      }).join('')}</table>
+      <div class="toolbar" style="padding:12px 14px;margin:0;border-top:1px solid var(--line)"><button class="primary" id="fn-save">Apply</button>
+       <button id="fn-reset">Undo changes</button><span class="sub">Changes take effect within a few seconds.</span></div>`, {flush: true});
+  };
+  const readDraft = () => {
+    $$('#fn-control tr[data-p]').forEach(tr => {
+      const id = tr.dataset.p, mode = $('[data-k=mode]', tr).value;
+      if (mode === 'auto') { delete draft[id]; return; }
+      const cur = draft[id] = draft[id] && draft[id].mode === mode ? draft[id] : {mode};
+      if (mode === 'fixed') cur.percent = +(($('[data-k=percent]', tr) || {}).value || cur.percent || 50);
+      if (mode === 'curve') {
+        cur.sensor = ($('[data-k=sensor]', tr) || {}).value || cur.sensor || 'cpu';
+        const pts = [];
+        $$('[data-c]', tr).forEach(inp => { const i = +inp.dataset.c; pts[i] = pts[i] || [0, 0]; pts[i][inp.dataset.x === 't' ? 0 : 1] = parseFloat(inp.value.replace(',', '.')) || 0; });
+        cur.curve = pts.length ? pts : [[40, 30], [60, 50], [75, 80], [85, 100]];
+      }
+    });
+  };
+  $('#fn-control').addEventListener('change', e => {
+    if (e.target.dataset.k === 'mode') { readDraft(); const d = lastFans; d.settings = draft; drawControl(d); }
+  });
+  $('#fn-control').addEventListener('input', e => {
+    if (e.target.dataset.k === 'percent') e.target.closest('tr').querySelector('[data-show]').textContent = e.target.value + '%';
+  });
+  $('#fn-control').addEventListener('click', async e => {
+    if (e.target.closest('#fn-reset')) { draft = null; first = true; return poll(); }
+    if (!e.target.closest('#fn-save')) return;
+    readDraft();
+    try { lastFans = await api('api/admin/fans', {method: 'POST', body: {fans: draft}}); draft = null; first = true; render(lastFans); toast('fan settings applied'); }
+    catch (err) { fail(err); }
+  });
+  if (ME.user.admin) $('#fn-detect').onclick = async () => {
+    if (!confirm('Look for fan sensors? This loads motherboard sensor drivers and takes about 10 seconds.')) return;
+    try { await api('api/admin/action', {method: 'POST', body: {action: 'fans-detect'}}); toast('looking for fan sensors…');
+      setTimeout(async () => { try { const h = await api('api/health'); toast((h.action_log || '').trim().split('\n').pop() || 'done'); } catch (e) {} poll(); }, 12000); }
+    catch (err) { fail(err); }
+  };
+  let lastFans = null;
+  const poll = async () => {
+    clearTimeout(timer);
+    try { lastFans = await api('api/fans'); render(lastFans); } catch (e) {}
+    timer = setTimeout(poll, 2000);
+  };
+  cleanup = () => clearTimeout(timer);
+  await poll();
 }
 
 // ---------------------------------------------------------------- disks
