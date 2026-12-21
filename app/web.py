@@ -642,6 +642,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------- terminal
 
+    def _same_origin(self):
+        origin = urllib.parse.urlsplit(self.headers.get("Origin", "")).netloc
+        if not origin:
+            return False
+        hosts = {self.headers.get("Host", "")}
+        if self.client_address[0] in ("127.0.0.1", "::1"):
+            # A reverse proxy on this machine (e.g. Tailscale's https address) forwards the host.
+            hosts.add(self.headers.get("X-Forwarded-Host", ""))
+        return origin in hosts
+
     def terminal_session(self):
         """Upgrade to a WebSocket and attach it to an SSH login on this machine (admins only)."""
         if not terminal.enabled():
@@ -649,8 +659,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Upgrade", "").lower() != "websocket" or not self.headers.get("Sec-WebSocket-Key"):
             raise HttpError(400, "WebSocket required")
         # Browsers send Origin on WebSockets; refuse other websites trying to use your session.
-        origin = urllib.parse.urlsplit(self.headers.get("Origin", "")).netloc
-        if not origin or origin != self.headers.get("Host", ""):
+        if not self._same_origin():
             raise HttpError(403, "Terminal requests from other websites are refused")
         user = self._arg("user").strip()
         if not terminal.USER_RE.match(user):

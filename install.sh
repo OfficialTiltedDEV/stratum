@@ -28,7 +28,7 @@ echo "==> Installing program to /opt/stratum"
 rm -rf /opt/stratum.new
 mkdir -p /opt/stratum.new
 cp -r "$SRC/stratum.py" "$SRC/app" /opt/stratum.new/
-for f in setup-network-share.sh uninstall.sh stratum.service README.md; do
+for f in setup-network-share.sh setup-remote-access.sh uninstall.sh stratum.service README.md; do
   if [ -f "$SRC/$f" ]; then cp "$SRC/$f" /opt/stratum.new/; fi
 done
 find /opt/stratum.new -name __pycache__ -prune -exec rm -rf {} +
@@ -69,8 +69,20 @@ fi
 echo "==> Installing the 'stratum' command"
 cat > /usr/local/bin/stratum <<'CMD'
 #!/bin/sh
-# Manage Stratum accounts, e.g.:  sudo stratum adduser alice --admin
+# Stratum server commands:
+#   sudo stratum update            install the newest version (keeps accounts, shares, files)
+#   sudo stratum remote-access     reach Stratum from anywhere with Tailscale
+#   sudo stratum network-share     Windows/Mac network drive (Samba)
+#   sudo stratum adduser NAME [--admin] [--readonly] | passwd NAME | deluser NAME | users
 if [ "$(id -u)" -ne 0 ]; then echo "Run with sudo:  sudo stratum $*"; exit 1; fi
+case "$1" in
+  update)
+    if command -v wget >/dev/null 2>&1; then wget -qO /tmp/stratum-get.sh https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh
+    else curl -fsSL -o /tmp/stratum-get.sh https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh; fi
+    exec sh /tmp/stratum-get.sh ;;
+  remote-access) exec sh /opt/stratum/setup-remote-access.sh ;;
+  network-share) exec sh /opt/stratum/setup-network-share.sh ;;
+esac
 cd /
 exec runuser -u stratum -- env STRATUM_DATA=/var/lib/stratum python3 /opt/stratum/stratum.py "$@"
 CMD
@@ -106,4 +118,6 @@ echo
 echo "Stratum is running:  http://${IP:-this-server}:${PORT:-8088}"
 echo "Storage:              $STORAGE  (Files and Media shares)"
 echo "Manage accounts:      sudo stratum adduser NAME [--admin] | passwd NAME | deluser NAME | users"
-printf '%s\n' 'Network drive:        sudo sh /opt/stratum/setup-network-share.sh   (then \\SERVER-IP\Media from Windows)'
+printf '%s\n' 'Update later:         sudo stratum update'
+printf '%s\n' 'Use it from anywhere: sudo stratum remote-access'
+printf '%s\n' 'Network drive:        sudo stratum network-share   (then \\SERVER-IP\Media from Windows)'

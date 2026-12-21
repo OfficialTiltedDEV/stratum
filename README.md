@@ -11,8 +11,30 @@ On a Debian, Ubuntu, Fedora, Arch or openSUSE server (systemd), run:
 
     wget -qO- https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh | sudo sh
 
-Then open `http://SERVER-IP:8088`. Run the same command again later to update: your accounts, shares
-and files are kept.
+Then open `http://SERVER-IP:8088`.
+
+## Updating
+
+    sudo stratum update
+
+This downloads and installs the newest version. Your accounts, shares, settings and files are kept.
+
+If your server was installed before the `update` command existed, run this once instead:
+
+    wget -O get.sh https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/get.sh
+    sudo sh get.sh
+
+(The `-O get.sh` makes `wget` replace the old installer instead of saving `get.sh.1` next to it.)
+
+## Server commands
+
+| Command | What it does |
+|---|---|
+| `sudo stratum update` | Install the newest version |
+| `sudo stratum remote-access` | Reach Stratum from anywhere with Tailscale |
+| `sudo stratum network-share` | Windows/Mac network drive (Samba) |
+| `sudo stratum adduser NAME [--admin] [--readonly]` | Create a Stratum account |
+| `sudo stratum passwd NAME` / `deluser NAME` / `users` | Manage accounts |
 
 ## Features
 
@@ -28,6 +50,9 @@ and files are kept.
   playing while you browse, a queue, shuffle and repeat, and media keys on phones.
 - **Photos**: albums by folder, thumbnails, and a full-screen viewer (arrow keys to move, Esc to close).
 - **Accounts**: users with hashed passwords, admins, read-only users, and per-share access lists.
+- **Tablet display** (`/panel`): an always-on full-screen stats screen for a tablet next to the
+  server. Pair it once with a code; it can only show stats.
+- **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -136,6 +161,40 @@ Copy movies into `Movies`, and they appear in Videos within 15 minutes, or at on
 or after you add or change shares in Stratum. Shares with an "allowed users" list in Stratum only
 let those same names in over the network too.
 
+## Using Stratum away from home
+
+    sudo stratum remote-access
+
+This installs **Tailscale** (free for personal use) and signs the server in. Install the Tailscale app on
+your phone, laptop or tablet and sign in with the same account: Stratum then works from any network
+(mobile data, work, holiday) at the addresses the script prints, for example `http://SERVER-NAME:8088`,
+and, if you allow it, a secure `https://SERVER-NAME.your-tailnet.ts.net` address.
+
+Nothing is opened on your router, and nobody outside your own Tailscale devices can reach the server.
+Don't forward port 8088 on your router instead: Stratum uses plain HTTP and has a terminal.
+
+## Tablet display
+
+On the tablet, open `http://SERVER-IP:8088/panel`. It shows a 6-digit code; approve it in
+**Administration → Display panels**. The screen then shows live CPU, memory, network, storage,
+temperatures, CPU power in watts, services and library counts, and stays paired after restarts.
+A paired screen can only read stats: it can't open files, settings or the terminal.
+
+Tap the gear for full screen, night dimming (23:00–07:00) and keeping the screen on. Browsers only
+allow "keep screen on" over https (use the Tailscale https address), so otherwise set the tablet's
+screen timeout to the longest value, or on Android turn on *Developer options → Stay awake*.
+
+## Terminal
+
+Admins get a **Terminal** page, and the tablet display has a terminal button. It opens an SSH login to
+the server itself, so you sign in with your **Linux** username and password and `sudo` works as usual.
+On the tablet it also asks for a Stratum admin sign-in each time and signs out when closed.
+The key bar adds Esc, Tab, Ctrl, arrows and `|` for tablets and compact keyboards.
+
+It needs the SSH server (`sudo apt install openssh-server`). Sessions close after 30 minutes without
+typing; at most 4 run at once. To turn the terminal off, add `STRATUM_TERMINAL=0` to
+`/etc/stratum.env` and run `sudo systemctl restart stratum`.
+
 ## Security
 
 - Passwords are stored as salted PBKDF2-SHA256 hashes. Sign-ins are rate-limited (5 failures per
@@ -143,9 +202,12 @@ let those same names in over the network too.
 - Every path is checked to stay inside its share, including through symlinks. Uploaded HTML/SVG
   files are served sandboxed so they can't run scripts in the app.
 - The service runs as an unprivileged account with systemd hardening.
-- **Use it on your home network only.** It speaks plain HTTP, so don't forward the port to the
-  internet. For access from outside, use a VPN such as Tailscale or WireGuard, or put it behind a
-  reverse proxy with HTTPS (Caddy is the easiest).
+- The terminal accepts only Stratum admins, only from Stratum's own pages (other websites are
+  refused), and always asks for the Linux password over SSH. Sessions are logged
+  (`journalctl -u stratum`).
+- Display panels get a separate stats-only key, stored hashed, which you can revoke in Administration.
+- **Use it on your home network, or through Tailscale.** It speaks plain HTTP, so don't forward the
+  port to the internet (see *Using Stratum away from home*).
 
 ## API
 
@@ -159,3 +221,4 @@ same sign-in cookie.
 | ![Videos](docs/screenshots/3-videos.png) | ![Player](docs/screenshots/4-player.png) |
 | ![Music](docs/screenshots/5-music.png) | ![Files](docs/screenshots/11-files-hint.png) |
 | ![Admin](docs/screenshots/8-admin.png) | ![Upload resume](docs/screenshots/10-upload-retry.png) |
+| ![Tablet display](docs/screenshots/14-panel-landscape.png) | ![Terminal](docs/screenshots/18-terminal.png) |
