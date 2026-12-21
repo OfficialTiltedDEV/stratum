@@ -701,16 +701,31 @@ async function viewVideos() {
 async function viewWatch(parts) {
   const share = parts[0], path = parts.slice(1).join('/');
   const info = await api('api/media/info?' + qs({share, path}));
-  const transcode = !info.native;
+  // Choose how to play: the file as-is if this browser really can, otherwise live conversion
+  // (one continuous stream for most browsers, HLS pieces for iPhone/iPad/Safari). If a method
+  // fails, the next one is tried automatically.
+  const probe = document.createElement('video');
+  const e = ext(info.name);
+  const canDirect = info.native && (e === 'webm' ? !!probe.canPlayType('video/webm; codecs="vp9, opus"')
+    : !!probe.canPlayType('video/mp4; codecs="avc1.4d401f, mp4a.40.2"'));
+  const canHls = !!probe.canPlayType('application/vnd.apple.mpegurl');
+  const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Android/.test(navigator.userAgent));
+  const modes = [];
+  if (canDirect) modes.push('direct');
+  if (info.can_transcode) {
+    if (canHls && isApple) modes.push('hls', 'stream'); else modes.push('stream'); if (canHls && !isApple) modes.push('hls');
+  }
+  let mode = modes[0] || 'none';
+  let transcode = mode !== 'direct';
   view().innerHTML = pageHead('media / player', esc(stem(info.name)),
     [info.width ? `${info.width}×${info.height}` : '', info.vcodec, info.acodec, bytes(info.size), info.duration ? clock(info.duration) : ''].filter(Boolean).map(esc).join(' · '),
     `<a href="#/videos"><button>${icon('left')} Library</button></a><a href="${fileUrl(share, path)}"><button>${icon('download')} Download</button></a>`) +
     `<div class="watch"><div id="w-msg"></div><div class="screen"><video id="vid" controls playsinline preload="metadata"></video>
-     ${transcode ? `<div class="seek"><span id="w-cur">0:00</span><input type="range" id="w-seek" min="0" max="${Math.floor(info.duration || 0)}" value="0" step="1"><span>${clock(info.duration)}</span></div>` : ''}</div>
-     <div class="meta">${transcode ? '<span class="pill warn">live transcode</span>' : '<span class="pill good">direct play</span>'}
+     <div class="seek" id="w-seekbar" style="display:none"><span id="w-cur">0:00</span><input type="range" id="w-seek" min="0" max="${Math.floor(info.duration || 0)}" value="0" step="1"><span>${clock(info.duration)}</span></div></div>
+     <div class="meta"><span id="w-mode"></span>
       ${info.subtitles.length ? `<span class="pill">${info.subtitles.length} subtitle track(s)</span>` : ''}<span id="w-resume"></span></div></div>`;
   const v = $('#vid');
-  if (transcode && !info.can_transcode) {
+  if (mode === 'none') {
     $('#w-msg').innerHTML = `<div class="notice">This format (${esc(ext(info.name))}${info.vcodec ? ', ' + esc(info.vcodec) : ''}) can't play in a browser directly. Install <code>ffmpeg</code> on the server to convert it while it plays, or download the file.</div>`;
     return;
   }
@@ -727,12 +742,55 @@ async function viewWatch(parts) {
       v.appendChild(t);
     });
   };
-  const load = (t, autoplay = true) => {
+  let hlsId = null;
+  const stopHls = () => { if (hlsId) { api('api/media/hls/stop', {method: 'POST', body: {id: hlsId}}).catch(() => {}); hlsId = null; } };
+  const showMode = () => {
+    transcode = mode !== 'direct';
+    $('#w-seekbar').style.display = transcode ? '' : 'none';
+    $('#w-mode').innerHTML = mode === 'direct' ? '<span class="pill good">direct play</span>'
+      : `<span class="pill warn">live transcode${mode === 'hls' ? ' · HLS' : ''}</span>`;
+  };
+  let stallTimer = null;
+  const load = async (t, autoplay = true) => {
+    clearTimeout(stallTimer);
+    // Some browsers just wait forever on a stream they can't use: give each method 30 seconds.
+    stallTimer = setTimeout(() => { if (v.readyState < 2 && v.getAttribute('src')) nextMode(); }, 30000);
+    showMode();
     offset = transcode ? t : 0;
-    v.src = transcode ? 'api/media/stream?' + qs({share, path, t: Math.floor(t)}) : fileUrl(share, path, 1);
+    if (mode === 'hls') {
+      stopHls();
+      try {
+        const r = await api('api/media/hls', {method: 'POST', body: {share, path, t: Math.floor(t)}});
+        hlsId = r.id; v.src = r.url;
+      } catch (err) { return failed(err.message); }
+    } else {
+      stopHls();
+      v.src = mode === 'stream' ? 'api/media/stream?' + qs({share, path, t: Math.floor(t)}) : fileUrl(share, path, 1);
+    }
     setTracks();
     if (!transcode && t) v.addEventListener('loadedmetadata', () => { v.currentTime = t; }, {once: true});
     if (autoplay) v.play().catch(() => {});
+  };
+  const failed = msg => { const m = String(msg).trim(); $('#w-msg').innerHTML = `<div class="err">${esc(m)}${/[.!?]$/.test(m) ? '' : '.'} Try downloading the file.</div>`; };
+  const nextMode = async () => {
+    const i = modes.indexOf(mode);
+    if (i >= 0 && i < modes.length - 1) {
+      mode = modes[i + 1];
+      $('#w-msg').innerHTML = `<div class="notice">That didn't play here, trying another way…</div>`;
+      setTimeout(() => { if ($('#w-msg')) $('#w-msg').innerHTML = ''; }, 4000);
+      await load(pos());
+      return;
+    }
+    // Out of options: ask the server what went wrong.
+    clearTimeout(stallTimer);
+    let why = `This browser can't play the video (code ${v.error ? v.error.code : '?'}).`;
+    const ask = mode === 'stream' ? 'api/media/stream?' + qs({share, path, t: Math.floor(pos())}) : mode === 'hls' ? v.getAttribute('src') : null;
+    if (ask) {
+      try { const r = await fetch(ask, {headers: {Range: 'bytes=0-1'}});
+        if (!r.ok) why = (await r.json()).error || why; else if (r.body) r.body.cancel(); } catch (e) {}
+    }
+    v.removeAttribute('src'); stopHls();
+    failed(why);
   };
   const save = (force) => {
     const p = pos();
@@ -751,18 +809,18 @@ async function viewWatch(parts) {
   };
   v.onpause = () => { save(true); beat(); };
   v.onended = () => api('api/media/progress', {method: 'POST', body: {share, path, pos: dur(), dur: dur()}}).catch(() => {});
-  v.onerror = () => { if (v.error) $('#w-msg').innerHTML = `<div class="err">playback failed (code ${v.error.code}). Try downloading the file.</div>`; };
-  if (transcode) {
-    $('#w-seek').oninput = e => { $('#w-cur').textContent = clock(+e.target.value); };
-    $('#w-seek').onchange = e => load(+e.target.value);
-  }
+  v.onerror = () => { if (v.error && v.getAttribute('src')) { clearTimeout(stallTimer); nextMode(); } };
+  v.addEventListener('loadeddata', () => clearTimeout(stallTimer));
+  // seek bar for converted streams (shown only when converting)
+  $('#w-seek').oninput = e => { $('#w-cur').textContent = clock(+e.target.value); };
+  $('#w-seek').onchange = e => load(+e.target.value);
   const p = info.progress;
   if (p && p.pos > 30 && p.dur && p.pos < p.dur - 60) {
     load(p.pos);
     $('#w-resume').innerHTML = `<span class="sub">resumed at ${clock(p.pos)}</span> <button data-a="restart">start over</button>`;
     $('[data-a="restart"]').onclick = () => { load(0); $('#w-resume').innerHTML = ''; };
   } else load(0);
-  cleanup = () => { save(true); reportStopped(); v.ontimeupdate = v.onpause = v.onended = v.onerror = v.onplay = null; v.pause(); v.removeAttribute('src'); v.load(); };
+  cleanup = () => { clearTimeout(stallTimer); save(true); reportStopped(); stopHls(); v.ontimeupdate = v.onpause = v.onended = v.onerror = v.onplay = null; v.pause(); v.removeAttribute('src'); v.load(); };
 }
 
 // ---------------------------------------------------------------- music

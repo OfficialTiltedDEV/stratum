@@ -141,6 +141,10 @@ This keeps its data in `./data`, with shares in `./data/shares`.
 New files show up within 15 minutes, or immediately after uploading through the web page or after
 **Administration → Rescan media library**.
 
+**Phones and tablets:** the player checks what each browser can really play. iPhones and iPads get converted
+videos as **HLS** (short pieces, the format Apple devices use); other browsers get one continuous stream.
+If a method fails, the next one is tried automatically, and if nothing works you see the server's reason.
+
 **Converting video uses a lot of CPU.** MP4 files with H.264 video play directly at almost no cost.
 Other formats are converted live: if the video is already H.264, only the container changes (cheap);
 otherwise it is fully re-encoded, which on a weak CPU may not keep up for 1080p or 4K. In that case

@@ -15,6 +15,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION, files, health, media, stats, terminal
+from .hls import HlsBusy
 from .nowplaying import device_name
 from .files import PathError
 from .store import StoreError
@@ -50,7 +51,7 @@ class HttpError(Exception):
 
 
 class App:
-    def __init__(self, store, sampler, library, alerts=None, energy=None, devices=None, now=None):
+    def __init__(self, store, sampler, library, alerts=None, energy=None, devices=None, now=None, hls=None):
         self.store = store
         self.sampler = sampler
         self.library = library
@@ -58,6 +59,7 @@ class App:
         self.energy = energy
         self.devices = devices
         self.now = now
+        self.hls = hls
 
 
 # (method, path) -> (handler name, access) ; access: "public", "user", "admin"
@@ -91,6 +93,8 @@ ROUTES = {
     ("GET", "/api/terminal"): ("terminal_session", "admin"),
     ("GET", "/api/health"): ("health_get", "user"),
     ("POST", "/api/media/playing"): ("playing_report", "user"),
+    ("POST", "/api/media/hls"): ("hls_start", "user"),
+    ("POST", "/api/media/hls/stop"): ("hls_stop", "user"),
     ("POST", "/api/media/stopped"): ("playing_stopped", "user"),
     ("GET", "/api/now"): ("now_get", "user"),
     ("POST", "/api/movienight"): ("movienight_set", "user"),
@@ -159,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
                 if name in STATIC:
                     return self._send_static(name, STATIC[name])
                 raise HttpError(404, "Not found")
+            if method in ("GET", "HEAD") and path.startswith("/api/hls/"):
+                return self.hls_serve(path)
             route = ROUTES.get(("GET" if method == "HEAD" else method, path))
             if not route:
                 raise HttpError(404, "Not found")
@@ -583,10 +589,13 @@ class Handler(BaseHTTPRequestHandler):
                 proc.wait()
                 print(f"hardware encoding failed for {os.path.basename(path)}, using the CPU: {err}", flush=True)
                 cmd, ctype, used_hw = media.transcode_command(path, k, start, info, hw=False)
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 first = proc.stdout.read(64 * 1024)
-            else:
-                proc.stderr.close()
+            if not first:
+                err = proc.stderr.read().decode(errors="replace").strip().splitlines()
+                print(f"conversion failed for {os.path.basename(path)}: {err[-1] if err else 'no output'}", flush=True)
+                raise HttpError(500, "The conversion failed: " + (err[-1][-200:] if err else "no output"))
+            proc.stderr.close()
             self._start(200, ctype, None, {"Cache-Control": "no-store",
                                            "X-Stratum-Encoder": "hardware" if used_hw else "software"})
             if self.head_only:
@@ -775,6 +784,57 @@ class Handler(BaseHTTPRequestHandler):
         rid = health.request_storage(self.app.store.dir, req)
         print(f"storage: admin '{self.user['name']}' requested {op} on {req.get('device') or req.get('mount')}", flush=True)
         self._json({"ok": True, "id": rid})
+
+    # ---------------------------------------------------- HLS (iPhone / iPad streaming)
+
+    def hls_start(self):
+        b = self._body_json()
+        share = self._share(b.get("share"))
+        path = files.resolve(share["path"], b.get("path", ""))
+        if media.kind(path) != "video" or not os.path.isfile(path):
+            raise HttpError(400, "Not a video")
+        try:
+            start = max(float(b.get("t") or 0), 0.0)
+        except (TypeError, ValueError):
+            start = 0.0
+        self.app.hls.stop_user_path(self.user["name"], path)
+        try:
+            sid = self.app.hls.start(self.user["name"], path, start, media.probe(path))
+        except HlsBusy as e:
+            raise HttpError(503, str(e))
+        except RuntimeError as e:
+            raise HttpError(501, str(e))
+        self._json({"id": sid, "url": f"api/hls/{sid}/index.m3u8"})
+
+    def hls_stop(self):
+        b = self._body_json()
+        sid = str(b.get("id", ""))
+        s = self.app.hls.sessions.get(sid)
+        if s and s["user"] == self.user["name"]:
+            self.app.hls.stop(sid)
+        self._json({"ok": True})
+
+    def hls_serve(self, path):
+        parts = path.split("/")  # ['', 'api', 'hls', sid, file]
+        if len(parts) != 5:
+            raise HttpError(404, "Not found")
+        sid, name = parts[3], parts[4]
+        if name == "index.m3u8":
+            try:
+                text = self.app.hls.playlist(sid)
+            except RuntimeError as e:
+                raise HttpError(500, str(e))
+            if text is None:
+                raise HttpError(404, "This stream has ended. Press play again.")
+            data = text.encode()
+            self._start(200, "application/vnd.apple.mpegurl", len(data), {"Cache-Control": "no-store"})
+            if not self.head_only:
+                self.wfile.write(data)
+            return
+        p = self.app.hls.segment(sid, name)
+        if not p:
+            raise HttpError(404, "Not found")
+        self._send_file(p, ctype="video/mp2t")
 
     # ---------------------------------------------------- now playing & movie night
 
