@@ -13,6 +13,8 @@ StateDirectory=stratum
 StateDirectoryMode=0700
 # Let the stratum account (only) read the CPU energy counter, for the power reading in watts.
 ExecStartPre=+/bin/sh -c 'for f in /sys/class/powercap/intel-rapl:*/energy_uj; do [ -e "$$f" ] && chgrp stratum "$$f" && chmod 0440 "$$f"; done; true'
+# NVIDIA: create /dev/nvidia-uvm etc. as root (the service itself may not load drivers)
+ExecStartPre=+/bin/sh -c 'if command -v nvidia-modprobe >/dev/null; then nvidia-modprobe -u -c0; elif [ -e /proc/driver/nvidia ]; then modprobe nvidia-uvm; fi; true'
 ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py serve
 Restart=on-failure
 RestartSec=3

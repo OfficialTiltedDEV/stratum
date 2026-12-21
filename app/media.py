@@ -238,6 +238,16 @@ transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES
 HW = {"checked": False, "vaapi": None, "nvenc": False, "status": "not checked yet"}
 
 
+def _has_nvidia_card():
+    for v in glob.glob("/sys/bus/pci/devices/*/vendor"):
+        try:
+            if open(v).read().strip() == "0x10de" and open(v[:-6] + "class").read().startswith("0x03"):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def detect_hw():
     if os.environ.get("STRATUM_HWACCEL", "1") == "0":
         HW.update(checked=True, vaapi=None, status="turned off (STRATUM_HWACCEL=0)")
@@ -259,6 +269,9 @@ def detect_hw():
         except (OSError, subprocess.TimeoutExpired) as e:
             nv_err = str(e)
         print("hardware video: NVIDIA card found but NVENC failed:", nv_err[:200], flush=True)
+        HW["nvidia_error"] = nv_err[:200]
+    elif not os.path.exists("/proc/driver/nvidia") and _has_nvidia_card():
+        HW["nvidia_error"] = "NVIDIA's driver isn't loaded (run  sudo stratum nvidia  and restart)"
     devices = sorted(glob.glob("/dev/dri/renderD*"))
     if not devices:
         HW.update(checked=True, vaapi=None, status="no graphics device found (/dev/dri)")
@@ -292,6 +305,9 @@ def detect_hw():
                           status=f"active: hardware H.264 encoding on {dev}" + (f" ({driver} driver)" if driver else ""))
                 return HW
             last_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+    if HW.get("nvidia_error"):
+        HW.update(checked=True, vaapi=None, status="NVIDIA card found, but its video encoder failed: " + HW["nvidia_error"])
+        return HW
     HW.update(checked=True, vaapi=None,
               status="the graphics driver can't encode H.264 (install intel-media-va-driver or i965-va-driver): " + last_err[:160])
     return HW
