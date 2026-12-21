@@ -137,7 +137,13 @@ def main():
     threading.Thread(target=energy.run, daemon=True).start()
     alerts = Alerts(store, sampler, devices, now)
     threading.Thread(target=alerts.run, daemon=True).start()
-    threading.Thread(target=media.detect_hw, daemon=True).start()
+    def find_hw():
+        # graphics drivers (NVIDIA above all) can finish loading after Stratum starts at boot: look again later
+        for wait in (0, 30, 90, 300):
+            time.sleep(wait)
+            if media.detect_hw().get("nvenc") or media.HW.get("vaapi"):
+                return
+    threading.Thread(target=find_hw, daemon=True).start()
 
     hls = HlsManager(store.cache_dir)
     meta = Meta(store, library, paused=now.is_movie_night)
