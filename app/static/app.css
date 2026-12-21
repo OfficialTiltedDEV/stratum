@@ -290,3 +290,24 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .tile .art .prog{box-shadow:none}
 .player::before{opacity:.35}
 .led.pulse{animation:none}
+
+/* ---------- alerts: make them look like alerts ---------- */
+#d-alerts{display:grid;gap:10px}
+.alert-box{--c:var(--warn);display:flex;gap:14px;align-items:flex-start;padding:14px 18px;border-radius:var(--r);
+ background:color-mix(in srgb,var(--c) 13%,var(--panel));border:1px solid color-mix(in srgb,var(--c) 55%,transparent);
+ border-left:5px solid var(--c);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 10%,transparent),0 6px 24px color-mix(in srgb,var(--c) 14%,transparent)}
+.alert-box.crit{--c:var(--bad);animation:alert-pulse 2.4s ease-in-out infinite}
+.alert-box.info{--c:var(--info);box-shadow:none}
+.alert-box .al-icon{width:34px;height:34px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;
+ background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c)}
+.alert-box .al-icon .ico{width:20px;height:20px}
+.alert-box .al-k{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--c);font-weight:600}
+.alert-box .al-t{font-size:16px;font-weight:650;margin-top:2px}
+.alert-box .al-m{color:color-mix(in srgb,var(--text) 80%,var(--c));font-size:13px;margin-top:4px;line-height:1.5}
+@keyframes alert-pulse{50%{box-shadow:0 0 0 1px color-mix(in srgb,var(--bad) 35%,transparent),0 0 32px color-mix(in srgb,var(--bad) 35%,transparent)}}
+.topbar .tb-alert{gap:8px;font-weight:600;letter-spacing:.06em}
+.topbar .tb-alert .ico{width:15px;height:15px}
+.topbar .tb-alert.warn{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)!important}
+.topbar .tb-alert.crit{background:color-mix(in srgb,var(--bad) 24%,transparent);color:var(--bad)!important;animation:pulse 1.6s infinite}
+.topbar .tb-alert.info{color:var(--info)!important}
+.topbar .tb-alert b{color:inherit}

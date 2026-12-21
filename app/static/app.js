@@ -65,6 +65,7 @@ const SVG = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/>',
@@ -212,7 +213,8 @@ async function pollHealth() {
       if (el) {
         const crit = HEALTH.alerts.some(a => a.severity === 'crit');
         el.style.display = HEALTH.alerts.length ? '' : 'none';
-        el.innerHTML = `<span class="led ${crit ? 'bad' : n ? 'warn' : 'off'}"></span>ALERTS <b>${HEALTH.alerts.length}</b>`;
+        el.className = 'seg tb-alert ' + (crit ? 'crit' : n ? 'warn' : 'info');
+        el.innerHTML = `${icon(crit || n ? 'alert' : 'bell')}<b>${HEALTH.alerts.length} ALERT${HEALTH.alerts.length > 1 ? 'S' : ''}</b>`;
       }
       healthListeners.forEach(f => f(HEALTH));
     } catch (e) {}
@@ -325,9 +327,11 @@ function viewDashboard() {
   const renderHealth = H => {
     const sevPill = s => `<span class="pill ${s === 'crit' ? 'bad' : s === 'warn' ? 'warn' : ''}">${s === 'crit' ? 'critical' : s === 'warn' ? 'warning' : 'info'}</span>`;
     $('#d-alerts').style.display = H.alerts.length ? '' : 'none';
-    $('#d-alerts').innerHTML = H.alerts.length ? panel(`${icon('bell')} Active alerts`, `<table class="tbl">${H.alerts.map(a => `<tr>
-       <td style="width:110px">${sevPill(a.severity)}</td><td><b>${esc(a.title)}</b><div class="sub">${esc(a.message)}</div></td>
-       <td class="sub" style="text-align:right;white-space:nowrap">since ${when(a.since)}</td></tr>`).join('')}</table>`, {tag: '!!', flush: true}) : '';
+    const sevName = {crit: 'Critical', warn: 'Warning', info: 'Notice'};
+    $('#d-alerts').innerHTML = H.alerts.map(a => `<div class="alert-box ${a.severity}" role="alert">
+       <div class="al-icon">${icon(a.severity === 'info' ? 'bell' : 'alert')}</div>
+       <div class="al-body"><div class="al-k">${sevName[a.severity]} · since ${when(a.since)}</div>
+         <div class="al-t">${esc(a.title)}</div><div class="al-m">${esc(a.message)}</div></div></div>`).join('');
     const h = H.health;
     if (!h) {
       $('#d-smart').innerHTML = `<div class="empty">No health data yet. The check runs every 30 minutes as root.<br>If this stays empty, run <code>sudo stratum update</code>.</div>`;

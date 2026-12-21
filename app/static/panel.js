@@ -212,8 +212,11 @@ function render(s) {
   $('#night-btn').classList.toggle('on', !!mn);
   speakNew(s.alerts || []);
   ambient(s);
+  document.body.classList.toggle('alert-crit', crit);
+  document.body.classList.toggle('alert-warn', !crit && warn);
   const top = al[0];
-  $('#foot-l').innerHTML = top ? `<span style="color:${top.severity === 'crit' ? 'var(--bad)' : top.severity === 'warn' ? 'var(--warn)' : 'var(--dim)'}">⚠ ${esc(top.title)}</span>`
+  $('#foot-l').innerHTML = top ? `<span class="warnline ${top.severity}"><b>${top.severity === 'crit' ? 'CRITICAL' : top.severity === 'warn' ? 'WARNING' : 'NOTICE'}</b>
+      ⚠ ${esc(top.title)}${al.length > 1 ? ` <i>+${al.length - 1} more</i>` : ''}</span>`
     : esc(`${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`);
   $('#foot-r').textContent = `stratum v${s.version} · updated ${new Date().toLocaleTimeString([], {hour12: false})}`;
 }
