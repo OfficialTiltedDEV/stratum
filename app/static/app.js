@@ -1309,6 +1309,7 @@ async function viewFans() {
               <b class="mono" data-show>${cur.percent || 50}%</b></div>`
             : cur.mode === 'curve' ? `<div class="sub">temperature from <select data-k="sensor">${sensors.map(([v, l]) => `<option value="${esc(v)}" ${cur.sensor === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
               <div class="curve">${curve.map(([t, pc], i) => `<span><input type="text" data-c="${i}" data-x="t" value="${t}">°C → <input type="text" data-c="${i}" data-x="p" value="${pc}">%</span>`).join('')}</div>`
+            : (d.control.release_errors || {})[p.id] ? `<span class="pill bad">couldn't hand back</span><div class="sub" style="margin-top:4px">${esc(d.control.release_errors[p.id])}</div>`
             : '<span class="sub">the motherboard decides</span>'}</td></tr>`;
       }).join('')}</table>
       <div class="toolbar" style="padding:12px 14px;margin:0;border-top:1px solid var(--line)"><button class="primary" id="fn-save">Apply</button>

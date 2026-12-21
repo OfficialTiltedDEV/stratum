@@ -134,11 +134,22 @@ def curve_percent(curve, temp):
 
 # ---------------------------------------------------------- controller
 
+AUTO_MODES = ("2", "5", "3", "4")  # automatic modes used by it87 / nct6775 / others, most common first
+
+
 class Controller:
     def __init__(self, data_dir):
         self.data_dir = data_dir
-        self.original = {}   # pwm path -> original pwmN_enable, restored on exit
+        self.orig_file = os.path.join(data_dir, "fan-original.json")
+        # pwm path -> {"enable": ..., "pwm": ...} as the motherboard had it before Stratum took over.
+        # Kept on disk, so a restart of this controller still knows how to hand fans back.
+        try:
+            with open(self.orig_file) as f:
+                self.original = json.load(f)
+        except (OSError, ValueError):
+            self.original = {}
         self.last = {}
+        self.release_errors = {}  # pwm path -> why handing back failed
 
     def _config(self):
         try:
@@ -151,16 +162,55 @@ class Controller:
         with open(path, "w") as f:
             f.write(str(value))
 
+    def _save_orig(self):
+        tmp = self.orig_file + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.original, f)
+        os.replace(tmp, self.orig_file)
+
     def _release(self, pwm_path):
+        """Give a fan back to the motherboard exactly as it was, and check that it worked."""
         en = pwm_path + "_enable"
-        orig = self.original.pop(pwm_path, None)
-        try:
-            self._write(en, orig if orig not in (None, "", "1") else "2")  # back to automatic
-        except OSError:
+        o = self.original.get(pwm_path) or {}
+        if isinstance(o, str):  # written by an older version: only the mode was kept
+            o = {"enable": o}
+        tried, ok = [], False
+        if o.get("enable") == "1":
+            # The motherboard itself had this fan on a fixed power: put that power back.
             try:
-                self._write(pwm_path, 255)  # can't go automatic: at least full speed
+                self._write(en, "1")
+                if str(o.get("pwm", "")).isdigit():
+                    self._write(pwm_path, o["pwm"])
+                ok = _r(en) == "1"
+            except OSError as e:
+                tried.append(f"1: {e.strerror or e}")
+            candidates = [] if ok else list(AUTO_MODES)
+        else:
+            candidates = ([o["enable"]] if o.get("enable") not in (None, "") else []) + \
+                [m for m in AUTO_MODES if m != o.get("enable")]
+        for mode in candidates:
+            try:
+                self._write(en, mode)
+                if _r(en) == mode:  # the driver really accepted it
+                    ok = True
+                    break
+                tried.append(f"{mode}: not accepted")
+            except OSError as e:
+                tried.append(f"{mode}: {e.strerror or e}")
+        if ok:
+            self.release_errors.pop(pwm_path, None)
+        else:
+            # Nothing the driver accepts gives the fan back: keep it safe at full speed and say so.
+            self.release_errors[pwm_path] = ("the motherboard's sensor driver didn't accept automatic mode ("
+                                             + "; ".join(tried) + "). Restart the server to give it back.")
+            try:
+                self._write(en, "1")
+                self._write(pwm_path, 255)
             except OSError:
                 pass
+        self.original.pop(pwm_path, None)
+        self.last.pop(pwm_path, None)
+        self._save_orig()
 
     def release_all(self):
         for p in list(self.original):
@@ -172,7 +222,7 @@ class Controller:
         pwm_paths = {p["id"]: os.path.join(c["path"], f"pwm{p['n']}") for c in cs for p in c["pwms"]}
         temps = {t["id"]: t["celsius"] for c in cs for t in c["temps"]}
         cpu = cpu_temp(cs)
-        status = {"t": time.time(), "cpu_temp": cpu, "safety": None, "fans": {}}
+        status = {"t": time.time(), "cpu_temp": cpu, "safety": None, "fans": {}, "release_errors": {}}
         hot = cpu is not None and cpu >= HOT
         for pid, path in pwm_paths.items():
             c = cfg.get(pid)
@@ -193,7 +243,8 @@ class Controller:
             pct = min(max(pct, FLOOR), 100)
             try:
                 if path not in self.original:
-                    self.original[path] = _r(path + "_enable") or "2"
+                    self.original[path] = {"enable": _r(path + "_enable") or "2", "pwm": _r(path)}
+                    self._save_orig()
                 if _r(path + "_enable") != "1":
                     self._write(path + "_enable", 1)
                 value = round(pct * 255 / 100)
@@ -203,6 +254,8 @@ class Controller:
                 status["fans"][pid] = {"percent": round(pct), "ok": True}
             except OSError as e:
                 status["fans"][pid] = {"percent": round(pct), "ok": False, "error": str(e)}
+        by_path = {v: k for k, v in pwm_paths.items()}
+        status["release_errors"] = {by_path.get(p, p): msg for p, msg in self.release_errors.items()}
         tmp = os.path.join(self.data_dir, "fan-control.json.tmp")
         with open(tmp, "w") as f:
             json.dump(status, f)

@@ -299,7 +299,9 @@ loaded with a special option. Admins can click **Detect fan sensors**: Stratum t
 **Fan control** (admins), per fan: *Automatic* (the motherboard decides, the default), *Fixed* (one speed)
 or *Curve* (speed from a temperature). Safety, enforced by the controller (`stratum-fans.service`):
 never below 20%; every controlled fan at 100% if the CPU reaches 85 °C or a temperature can't be read;
-when the controller stops, fans go back to the motherboard.
+when the controller stops, fans go back to the motherboard. The motherboard's original setting is
+saved on disk, and handing back is checked; if the sensor driver refuses, the Fans page says so (a restart
+of the server always gives fans back to the BIOS).
 
 ## Electricity cost
 
