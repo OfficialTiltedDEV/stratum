@@ -93,6 +93,11 @@ ROUTES = {
     ("GET", "/api/terminal"): ("terminal_session", "admin"),
     ("GET", "/api/health"): ("health_get", "user"),
     ("POST", "/api/media/playing"): ("playing_report", "user"),
+    ("GET", "/api/media/poster"): ("media_poster", "user"),
+    ("GET", "/api/media/meta"): ("media_meta", "user"),
+    ("POST", "/api/media/meta/fix"): ("media_meta_fix", "admin"),
+    ("GET", "/api/admin/meta"): ("meta_settings", "admin"),
+    ("POST", "/api/admin/meta"): ("meta_save", "admin"),
     ("POST", "/api/media/hls"): ("hls_start", "user"),
     ("POST", "/api/media/hls/stop"): ("hls_stop", "user"),
     ("POST", "/api/media/stopped"): ("playing_stopped", "user"),
@@ -529,7 +534,11 @@ class Handler(BaseHTTPRequestHandler):
         if k not in ("video", "audio", "image"):
             raise HttpError(400, "Unknown kind")
         lib = self.app.library
-        self._json({"items": lib.get(k, self.app.store.shares_for(self.user)),
+        items = lib.get(k, self.app.store.shares_for(self.user))
+        if k == "video" and getattr(self.app, "meta", None):
+            allm = self.app.meta.all()
+            items = [dict(i, meta=_meta_brief(allm.get(f"{i['share']}\n{i['path']}"))) for i in items]
+        self._json({"items": items,
                     "scanning": lib.scanning, "scanned_at": lib.scanned_at})
 
     def media_info(self):
@@ -785,6 +794,51 @@ class Handler(BaseHTTPRequestHandler):
         print(f"storage: admin '{self.user['name']}' requested {op} on {req.get('device') or req.get('mount')}", flush=True)
         self._json({"ok": True, "id": rid})
 
+    # ---------------------------------------------------- posters & movie information
+
+    def media_poster(self):
+        share, path = self._target()
+        p = self.app.meta.poster_path(share["name"], files.rel_of(share["path"], path))
+        if not p:
+            raise HttpError(404, "No poster")
+        self._send_file(p, ctype="image/jpeg")
+
+    def media_meta(self):
+        share, path = self._target()
+        self._json({"meta": self.app.meta.get(share["name"], files.rel_of(share["path"], path)),
+                    "settings": self.app.meta.public_settings()})
+
+    def media_meta_fix(self):
+        b = self._body_json()
+        share = self._share(b.get("share"))
+        rel = files.rel_of(share["path"], files.resolve(share["path"], b.get("path", "")))
+        title = str(b.get("title", "")).strip()
+        if not title:
+            raise HttpError(400, "Type a title")
+        year = b.get("year")
+        try:
+            year = int(year) if str(year or "").strip() else None
+        except ValueError:
+            raise HttpError(400, "The year must be a number")
+        try:
+            m = self.app.meta.fix(share["name"], rel, title, year, b.get("kind"))
+        except Exception as e:
+            raise HttpError(502, f"Couldn't look it up: {e}")
+        self._json({"meta": m})
+
+    def meta_settings(self):
+        self._json(self.app.meta.public_settings())
+
+    def meta_save(self):
+        b = self._body_json()
+        s = self.app.meta.settings()
+        key = s["tmdb_key"] if b.get("tmdb_key") is None else b.get("tmdb_key")
+        try:
+            self.app.meta.save_settings(b.get("enabled", True), key, b.get("language"))
+        except ValueError as e:
+            raise HttpError(400, str(e))
+        self._json(self.app.meta.public_settings())
+
     # ---------------------------------------------------- HLS (iPhone / iPad streaming)
 
     def hls_start(self):
@@ -874,8 +928,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def now_get(self):
-        self._json({"now": [{k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused",
-                                                  "folder", "share", "path")} for v in self.app.now.current()],
+        m = getattr(self.app, "meta", None)
+        self._json({"now": [dict({k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused",
+                                                       "folder", "share", "path", "via")},
+                                 meta=_meta_brief(m.get(v["share"], v["path"])) if m else None)
+                            for v in self.app.now.current()],
                     "movie_night": self.app.now.movie_night()})
 
     def movienight_set(self):
@@ -992,7 +1049,8 @@ class Handler(BaseHTTPRequestHandler):
                                for d in (h.get("smart") or {}).get("disks", [])]
         u = h.get("updates") or {}
         data["updates"] = {k: u.get(k) for k in ("auto", "pending", "security", "reboot_required")}
-        data["now"] = [{k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused", "folder")}
+        data["now"] = [dict({k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused", "folder", "via")},
+                            meta=_meta_brief(self.app.meta.get(v["share"], v["path"]), overview=True) if getattr(self.app, "meta", None) else None)
                        for v in (self.app.now.current() if self.app.now else [])]
         data["movie_night"] = self.app.now.movie_night() if self.app.now else {"on": False}
         if self.app.energy:
@@ -1026,6 +1084,9 @@ class Handler(BaseHTTPRequestHandler):
         share = self.app.store.get_share({"name": "", "admin": True, "readonly": True}, item["share"])
         if not share:
             raise HttpError(404, "No such share")
+        poster = self.app.meta.poster_path(item["share"], item["path"]) if getattr(self.app, "meta", None) else None
+        if poster:
+            return self._send_file(poster, ctype="image/jpeg")
         target = item["cover"] if item["kind"] == "audio" and item.get("cover") else item["path"]
         path = files.resolve(share["path"], target)
         k = media.kind(path)
@@ -1057,6 +1118,59 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise HttpError(400, "Unknown action")
         self.admin_panels()
+
+
+def _meta_brief(m, overview=False):
+    if not m or m.get("status") != "ok":
+        return {"title": m.get("query"), "episode": m.get("episode"), "kind": m.get("kind")} if m else None
+    out = {k: m.get(k) for k in ("title", "year", "rating", "kind", "episode", "source")}
+    out["poster"] = bool(m.get("poster"))
+    if overview:
+        out["overview"] = (m.get("overview") or "")[:400]
+    return out
+
+
+_ext_cache = {"mtime": None, "data": None}
+
+
+def external_playing(app):
+    """Movies the watcher saw being played through the network drive or the TV media server."""
+    path = os.path.join(app.store.dir, "external-playing.json")
+    try:
+        mt = os.stat(path).st_mtime_ns
+        if mt != _ext_cache["mtime"]:
+            with open(path) as f:
+                _ext_cache["data"] = json.load(f)
+            _ext_cache["mtime"] = mt
+    except (OSError, ValueError):
+        return []
+    d = _ext_cache["data"] or {}
+    now = time.time()
+    if now - d.get("t", 0) > 60:  # watcher not running
+        return []
+    names = {}
+    if app.devices:
+        for v in app.devices.list():
+            names[v["ip"]] = v.get("label") or v.get("name") or ""
+    out = []
+    for it in d.get("items", []):
+        k = media.kind(it["path"])
+        if k not in ("video", "audio"):
+            continue
+        info = media.probe(it["path"]) or {}
+        dur = info.get("duration") or 0
+        if it.get("max_pos") and it.get("size") and dur:
+            pos = min(it["max_pos"] / it["size"] * dur, dur)  # how far the player has read
+        else:
+            pos = min(now - it["first_seen"], dur or 1e9)      # TV media server: estimate from start time
+        client = it.get("client") or ""
+        device = names.get(client) or client
+        out.append({"share": it["share"], "path": it["rel"], "name": os.path.basename(it["rel"]),
+                    "folder": os.path.dirname(it["rel"]), "kind": k, "pos": pos, "dur": dur,
+                    "paused": bool(it.get("paused")), "user": "", "via": it["via"],
+                    "device": (device + " · " if device else "") + ("VLC / network drive" if it["via"] == "network drive" else "TV media player"),
+                    "started": it["first_seen"], "external": True})
+    return out
 
 
 def serve(app, host, port):

@@ -374,8 +374,8 @@ function viewDashboard() {
     box.style.display = d.now.length ? '' : 'none';
     box.innerHTML = d.now.length ? panel(`${icon('play')} Now playing`, `<table class="tbl">${d.now.map(n => `<tr>
       <td style="width:28px">${icon(n.kind === 'audio' ? 'audio' : 'video')}</td>
-      <td><b>${esc(trackTitle(n.name))}</b><div class="sub">${esc(n.folder || n.share)}</div></td>
-      <td class="sub">${esc(n.user)} · ${esc(n.device)}</td>
+      <td><b>${esc(n.meta && n.meta.title ? n.meta.title + (n.meta.year ? ' (' + n.meta.year + ')' : '') : trackTitle(n.name))}</b><div class="sub">${esc(n.folder || n.share)}</div></td>
+      <td class="sub">${esc([n.user, n.device].filter(Boolean).join(' · '))}</td>
       <td style="width:30%"><div class="meter"><i style="width:${n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0}%"></i></div>
         <div class="sub">${n.paused ? 'paused · ' : ''}${clock(n.pos)} / ${clock(n.dur)}</div></td></tr>`).join('')}</table>`, {tag: '▶', flush: true}) : '';
   };
@@ -658,17 +658,20 @@ async function viewVideos() {
   const items = lib.items;
   const cont = prog.items.filter(p => p.dur && p.pos > 15 && p.pos < p.dur * 0.93)
     .filter(p => items.some(i => i.share === p.share && i.path === p.path)).sort((a, b) => b.t - a.t).slice(0, 8);
+  const byKey = new Map(items.map(i => [i.share + '\n' + i.path, i]));
   const tile = it => {
     const p = pmap.get(it.share + '\n' + it.path), pct = p && p.dur ? Math.min(p.pos / p.dur * 100, 100) : 0;
-    return `<div class="tile" data-w="${esc(it.share)}\n${esc(it.path)}"><div class="art">${icon('video')}
-      <img loading="lazy" data-hide src="${thumbUrl(it.share, it.path)}" alt="">
+    const m = it.meta || (byKey.get(it.share + '\n' + it.path) || {}).meta || {};
+    const title = m.title ? m.title + (m.episode ? ' · ' + m.episode : '') : stem(it.name);
+    return `<div class="tile ${m.poster ? 'poster' : ''}" data-w="${esc(it.share)}\n${esc(it.path)}"><div class="art">${icon('video')}
+      <img loading="lazy" data-hide src="${m.poster ? 'api/media/poster?' + qs({share: it.share, path: it.path}) : thumbUrl(it.share, it.path)}" alt="">
       <span class="badge">${esc(ext(it.name || it.path))}</span>${pct ? `<span class="prog" style="width:${pct}%"></span>` : ''}
       <span class="play">${icon('play')}</span></div>
-      <div class="t" title="${esc(it.name)}">${esc(stem(it.name))}</div>
-      <div class="s">${p && p.dur ? `${clock(p.pos)} / ${clock(p.dur)}` : esc(it.folder || it.share)}${it.size ? ' · ' + bytes(it.size) : ''}</div></div>`;
+      <div class="t" title="${esc(it.name)}">${esc(title)}</div>
+      <div class="s">${m.year ? m.year + ' · ' : ''}${m.rating ? '★ ' + m.rating + ' · ' : ''}${p && p.dur ? `${clock(p.pos)} / ${clock(p.dur)}` : esc(it.folder || it.share)}</div></div>`;
   };
   const draw = q => {
-    const f = q ? items.filter(i => i.path.toLowerCase().includes(q)) : items;
+    const f = q ? items.filter(i => (i.path + ' ' + ((i.meta || {}).title || '')).toLowerCase().includes(q)) : items;
     const groups = new Map();
     f.forEach(i => { const k = `${i.share}/${i.folder}`.replace(/\/$/, ''); groups.has(k) || groups.set(k, []); groups.get(k).push(i); });
     $('#v-body').innerHTML = (cont.length && !q ? `<div class="section-h">continue watching <span class="n">${cont.length}</span></div><div class="tiles">${cont.map(p => tile({share: p.share, path: p.path, name: p.name, folder: parentOf(p.path)})).join('')}</div>` : '') +
@@ -727,6 +730,34 @@ async function viewWatch(parts) {
      <div class="seek" id="w-seekbar" style="display:none"><span id="w-cur">0:00</span><input type="range" id="w-seek" min="0" max="${Math.floor(info.duration || 0)}" value="0" step="1"><span>${clock(info.duration)}</span></div></div>
      <div class="meta"><span id="w-mode"></span>
       ${info.subtitles.length ? `<span class="pill">${info.subtitles.length} subtitle track(s)</span>` : ''}<span id="w-resume"></span></div></div>`;
+  // movie information (poster, year, rating, description)
+  api('api/media/meta?' + qs({share, path})).then(r => {
+    const m = r.meta, box = document.createElement('div');
+    box.className = 'movie-info';
+    const ok = m && m.status === 'ok';
+    box.innerHTML = `${ok && m.poster ? `<img class="mi-poster" src="api/media/poster?${qs({share, path})}" alt="">` : ''}
+      <div class="mi-body">${ok ? `<div class="mi-title">${esc(m.title)}${m.episode ? ' · ' + esc(m.episode) : ''} <span class="sub">${m.year || ''}</span></div>
+        <div class="sub">${m.rating ? '★ ' + m.rating + ' · ' : ''}${m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${esc(m.source)}</a>` : esc(m.source || '')}</div>
+        <p class="mi-overview">${esc(m.overview || '')}</p>`
+        : `<div class="sub">${m ? (m.status === 'error' ? "Couldn't look up this title right now (is the server online?)." : `No match found for “${esc(m.query || '')}”.`) : 'Looking up movie information…'}</div>`}
+        ${ME.user.admin ? `<button data-fix>${icon('edit')} Fix match</button>` : ''}</div>`;
+    const anchor = $('.watch .meta'); if (!anchor) return;
+    anchor.after(box);
+    const fx = box.querySelector('[data-fix]');
+    if (fx) fx.onclick = () => {
+      const md = modal(`<h3>Fix movie information</h3><form class="form" style="max-width:none">
+        <div class="sub">File: <code>${esc(info.name)}</code></div>
+        <label>title<input type="text" name="title" value="${esc((m && (m.query || m.title)) || stem(info.name))}" required></label>
+        <div style="display:flex;gap:8px"><label style="flex:1">year (optional)<input type="text" name="year" value="${esc((m && (m.query_year || m.year)) || '')}"></label>
+        <label style="flex:1">type<select name="kind"><option value="movie" ${m && m.kind === 'tv' ? '' : 'selected'}>movie</option><option value="tv" ${m && m.kind === 'tv' ? 'selected' : ''}>TV series</option></select></label></div>
+        <div class="toolbar" style="margin:0"><button class="primary" type="submit">Look up</button><button type="button" data-close>Cancel</button></div></form>`);
+      md.querySelector('form').onsubmit = async ev => {
+        ev.preventDefault(); const f = new FormData(ev.target);
+        try { await api('api/media/meta/fix', {method: 'POST', body: {share, path, title: f.get('title'), year: f.get('year'), kind: f.get('kind')}}); md.remove(); toast('updated'); navigate(); }
+        catch (err) { fail(err); }
+      };
+    };
+  }).catch(() => {});
   const v = $('#vid');
   if (mode === 'none') {
     $('#w-msg').innerHTML = `<div class="notice">This format (${esc(ext(info.name))}${info.vcodec ? ', ' + esc(info.vcodec) : ''}) can't play in a browser directly. Install <code>ffmpeg</code> on the server to convert it while it plays, or download the file.</div>`;
@@ -982,6 +1013,7 @@ async function viewAdmin() {
       <div class="toolbar" style="margin:12px 0 0"><button data-a="rescan">${icon('refresh')} Rescan media library</button></div>`, {cls: 'c4', tag: 'A1'})}
     ${panel('Users', '<div id="a-users"></div>', {cls: 'c8', tag: 'A2', flush: true})}
     ${panel('Shares', '<div id="a-shares"></div>', {cls: 'c12', tag: 'A3', flush: true, right: 'folders exposed over the web'})}
+    ${panel('Movie information', '<div id="a-meta"></div>', {cls: 'c6', tag: 'B1', right: 'posters, descriptions, ratings'})}
     ${panel('Electricity price', '<div id="a-energy"></div>', {cls: 'c6', tag: 'A8', right: 'for the cost meter on Overview'})}
     ${panel('Network devices', '<div id="a-devices"></div>', {cls: 'c6', tag: 'A9', flush: true, right: 'alerts when something new joins'})}
     ${panel('Notifications', '<div id="a-notify"></div>', {cls: 'c6', tag: 'A6', right: 'push alerts to your phone'})}
@@ -1098,6 +1130,28 @@ async function viewAdmin() {
       toast(a === 'reboot' ? 'restarting… reconnect in a minute or two' : a === 'update' ? 'installing updates in the background' : 'checking…');
       setTimeout(async () => { try { drawUpdates(await api('api/health')); } catch (e) {} }, a === 'update' ? 15000 : 4000);
     } catch (err) { fail(err); }
+  });
+
+  // ---- movie information
+  const drawMeta = mset => {
+    $('#a-meta').innerHTML = `<form class="form" id="mi-form" style="max-width:none">
+      <label class="check"><input type="checkbox" name="enabled" ${mset.enabled ? 'checked' : ''}> fetch posters and movie information</label>
+      <div class="sub">Without a key, Stratum uses Wikipedia (films and series, English). With a free <b>TMDB</b> key you get better posters,
+        ratings and your language: sign up at themoviedb.org → Settings → API, and paste the <i>API key</i> or <i>Read access token</i>.</div>
+      <label>TMDB key<input type="password" name="tmdb_key" placeholder="${mset.has_tmdb_key ? 'saved (leave empty to keep)' : 'optional'}" autocomplete="off"></label>
+      <label>language<input type="text" name="language" value="${esc(mset.language)}" placeholder="en-US, nb-NO, sv-SE…"></label>
+      <div class="toolbar" style="margin:0"><button class="primary" type="submit">Save</button>
+       ${mset.has_tmdb_key ? '<button type="button" data-mi="clear" class="danger">Remove key</button>' : ''}</div></form>`;
+  };
+  drawMeta(await api('api/admin/meta'));
+  $('#a-meta').addEventListener('submit', async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try { drawMeta(await api('api/admin/meta', {method: 'POST', body: {enabled: !!f.get('enabled'), tmdb_key: f.get('tmdb_key') || null, language: f.get('language')}}));
+      toast('saved: missing posters will be looked up again'); } catch (err) { fail(err); }
+  });
+  $('#a-meta').addEventListener('click', async e => {
+    if (!e.target.closest('[data-mi=clear]')) return;
+    try { drawMeta(await api('api/admin/meta', {method: 'POST', body: {enabled: true, tmdb_key: '', language: $('#mi-form [name=language]').value}})); toast('key removed'); } catch (err) { fail(err); }
   });
 
   // ---- electricity price

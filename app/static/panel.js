@@ -199,8 +199,8 @@ function render(s) {
     libEl.className = 'lib playing';
     libEl.innerHTML = `<div class="np"><div class="poster"><img src="api/panel/thumb?i=0&t=${encodeURIComponent(n.name)}" alt="" data-hide></div>
       <div class="np-txt"><div class="k">${n.paused ? 'PAUSED' : 'NOW PLAYING'}${now.length > 1 ? ` · +${now.length - 1} more` : ''}</div>
-      <div class="t">${esc(n.name.replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s.\-_]+(?=\S)/, ''))}</div>
-      <div class="s">${esc(n.user)} · ${esc(n.device)}</div>
+      <div class="t">${esc(n.meta && n.meta.title ? n.meta.title : n.name.replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s.\-_]+(?=\S)/, ''))}</div>
+      <div class="s">${esc([n.user, n.device].filter(Boolean).join(' · '))}</div>
       <div class="bar"><b style="width:${pct}%"></b></div></div></div>`;
   } else {
     libEl.className = 'lib';
@@ -210,6 +210,7 @@ function render(s) {
   }
   const mn = s.movie_night && s.movie_night.on;
   $('#night-btn').classList.toggle('on', !!mn);
+  nowFull(now);
   speakNew(s.alerts || []);
   ambient(s);
   document.body.classList.toggle('alert-crit', crit);
@@ -249,6 +250,41 @@ function start() { skeleton(); poll(); }
 // ------------------------------------------------- clock, dimming, burn-in, wake lock
 // Thumbnails that fail to load are hidden (inline handlers are blocked by the page's security policy).
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
+
+// ----------------------------------------------------- full-screen now playing
+// When something starts playing anywhere (Stratum, VLC on the network drive, the TV's media player),
+// the tablet shows it big: poster, title, device, progress and when it ends. Tap to see the stats.
+let nowSnooze = 0, nowKey = '';
+function nowFull(now) {
+  let el = $('#nowfull');
+  const n = now && now[0];
+  if (!n || prefs.nowfull === false || Date.now() < nowSnooze) { if (el) el.remove(); nowKey = ''; return; }
+  const m = n.meta || {}, title = m.title || n.name.replace(/\.[^.]+$/, '');
+  const key = n.name + '|' + (n.device || '');
+  if (!el || key !== nowKey) {
+    nowKey = key;
+    if (!el) { el = document.createElement('div'); el.id = 'nowfull'; el.className = 'nowfull'; document.body.appendChild(el);
+      el.onclick = () => { nowSnooze = Date.now() + 10 * 60000; el.remove(); nowKey = ''; }; }
+    const poster = `api/panel/thumb?i=0&k=${encodeURIComponent(key)}`;
+    el.innerHTML = `<div class="nf-bg" style="background-image:url('${poster}')"></div>
+      <div class="nf-inner"><div class="nf-poster"><img src="${poster}" alt="" data-hide></div>
+       <div class="nf-text"><div class="nf-k"><span class="nf-dot"></span><span id="nf-state">NOW PLAYING</span> · ${esc(n.device || '')}</div>
+        <div class="nf-title">${esc(title)}${m.year ? ` <span>${m.year}</span>` : ''}</div>
+        <div class="nf-meta">${[m.episode, m.rating ? '★ ' + m.rating : '', n.kind === 'audio' ? 'music' : ''].filter(Boolean).map(esc).join(' · ')}</div>
+        ${m.overview ? `<p class="nf-overview">${esc(m.overview)}</p>` : ''}
+        <div class="nf-bar"><b id="nf-bar"></b></div><div class="nf-time" id="nf-time"></div></div></div>
+      <div class="nf-foot"><span id="nf-clock"></span><span>tap to show the server stats</span></div>`;
+  }
+  const pct = n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0;
+  const d = new Date(), endsAt = n.dur ? new Date(Date.now() + Math.max(n.dur - n.pos, 0) * 1000) : null;
+  const hm = t => `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  const clk = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60; return (h ? h + ':' + pad(mm) : mm) + ':' + pad(ss); };
+  $('#nf-bar').style.width = pct + '%';
+  $('#nf-state').textContent = n.paused ? 'PAUSED' : 'NOW PLAYING';
+  $('#nf-time').textContent = n.dur ? `${clk(n.pos)} / ${clk(n.dur)}${n.paused || !endsAt ? '' : ' · ends at ' + hm(endsAt)}` : '';
+  $('#nf-clock').textContent = hm(d);
+  el.classList.toggle('paused', !!n.paused);
+}
 
 // ------------------------------------------------------------ spoken alerts
 let spokenKeys = null;
@@ -322,6 +358,7 @@ function menu() {
     <button data-a="night">At night (23–07) <span>${{dim: 'dim the screen', light: 'status light', off: 'normal'}[prefs.night]}</span></button>
     <button data-a="light">Show status light now <span>tap it to come back</span></button>
     <button data-a="speak">Speak new alerts <span>${prefs.speak ? 'ON' : 'OFF'}</span></button>
+    <button data-a="nowfull">Show what's playing full screen <span>${prefs.nowfull === false ? 'OFF' : 'ON'}</span></button>
     <button data-a="wake">Keep screen on <span>${awake ? 'ON' : canWake ? 'tap to enable' : 'not available'}</span></button>
     ${canWake ? '' : `<div class="note">This browser can't keep the screen on for a plain http address. On the tablet, set
       <b>Settings → Display → Screen timeout</b> to the longest value, or on Android turn on
@@ -334,6 +371,7 @@ function menu() {
     if (a === 'fs') { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); box.remove(); }
     if (a === 'night') { prefs.night = {dim: 'light', light: 'off', off: 'dim'}[prefs.night]; savePrefs(); tick(); box.remove(); menu(); }
     if (a === 'light') { lightForced = true; lightSnoozeUntil = 0; box.remove(); ambient(lastData); }
+    if (a === 'nowfull') { prefs.nowfull = prefs.nowfull === false; savePrefs(); nowSnooze = 0; box.remove(); menu(); if (lastData) nowFull(lastData.now); }
     if (a === 'speak') {
       prefs.speak = !prefs.speak; savePrefs();
       if (prefs.speak && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('Alerts will be spoken.'));

@@ -318,3 +318,13 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
  box-shadow:0 20px 60px rgba(0,0,0,.6);max-height:90vh;overflow:auto}
 .modal-box h3{margin:0 0 12px;font-size:17px}
 .alert-box.ok{--c:var(--ok);box-shadow:none}
+
+/* ---------- posters & movie information ---------- */
+.tile.poster .art{aspect-ratio:2/3}
+.tiles:has(.tile.poster){grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.movie-info{display:flex;gap:18px;margin-top:16px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.mi-poster{width:150px;aspect-ratio:2/3;object-fit:cover;border-radius:4px;flex:none;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.mi-body{min-width:0;flex:1}
+.mi-title{font-size:20px;font-weight:650}
+.mi-overview{color:var(--dim);line-height:1.6;max-width:80ch;margin:10px 0 12px}
+@media (max-width:820px){.movie-info{flex-direction:column}.mi-poster{width:120px}}

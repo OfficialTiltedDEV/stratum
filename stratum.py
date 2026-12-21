@@ -27,6 +27,7 @@ from app.alerts import Alerts  # noqa: E402
 from app.devices import Devices  # noqa: E402
 from app.energy import Energy  # noqa: E402
 from app.hls import HlsManager  # noqa: E402
+from app.meta import Meta  # noqa: E402
 from app.nowplaying import NowPlaying  # noqa: E402
 from app.stats import Sampler  # noqa: E402
 from app.store import Store, StoreError  # noqa: E402
@@ -66,8 +67,13 @@ def main():
     sub.add_parser("users", help="list accounts")
     sub.add_parser("collect", help="(root) refresh disk health and update status")
     sub.add_parser("actions", help="(root) run actions requested from the web page")
+    sub.add_parser("watch", help="(root) notice playback through the network drive and TV media server")
 
     args = ap.parse_args()
+    if args.cmd == "watch":
+        from app import watcher
+        watcher.run(args.data)
+        return
     if args.cmd in ("collect", "actions"):
         # Root helpers: no accounts or settings needed, just the data folder.
         os.makedirs(args.data, exist_ok=True)
@@ -124,7 +130,12 @@ def main():
     threading.Thread(target=media.detect_hw, daemon=True).start()
 
     hls = HlsManager(store.cache_dir)
-    httpd = web.serve(web.App(store, sampler, library, alerts, energy, devices, now, hls), args.host, args.port)
+    meta = Meta(store, library, paused=now.is_movie_night)
+    threading.Thread(target=meta.run, daemon=True).start()
+    app = web.App(store, sampler, library, alerts, energy, devices, now, hls)
+    app.meta = meta
+    now.external_source = lambda: web.external_playing(app)
+    httpd = web.serve(app, args.host, args.port)
     print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
     if not media.FFMPEG:
         print("ffmpeg not found: no thumbnails, and MKV/AVI/HEVC videos won't play in the browser.",

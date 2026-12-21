@@ -72,6 +72,10 @@ If your server was installed before the `update` command existed, run this once 
 - **Smart-TV streaming (DLNA)**: one command lets LG, Samsung and other TVs find and play your movies.
 - **Disks page**: set up new drives, attach drives that already have files, and detach drives
   safely, all from the browser.
+- **Movie posters & information**: title, year, poster, description and rating from TMDB (free key)
+  or Wikipedia (no key), read from file names like `Batman.Begins.2005.1080p.mkv`.
+- **Now playing everywhere**: playback through VLC on the network drive or the TV's media player is
+  noticed too, and the tablet switches to a full-screen poster view while something plays.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -257,6 +261,29 @@ DLNA has no password: anything on your home network can browse your media this w
 `192.168.x.x` → **Media** with your network-drive login (`sudo stratum network-share`).
 
 **Any TV with a web browser:** open `http://SERVER-IP:8088` and use Stratum's own player.
+
+## Movie posters and information
+
+Stratum reads the title and year from each file name (`Batman.Begins.2005.REPACK.1080p.mkv` →
+*Batman Begins (2005)*, `Breaking.Bad.S02E05.mkv` → *Breaking Bad*, `Inception (2010)/movie.mkv` → *Inception*)
+and fetches the poster, description and rating in the background.
+
+- **Without any setup** it uses Wikipedia (English).
+- **Better:** create a free account at themoviedb.org → Settings → API, and paste the API key or read
+  access token under **Administration → Movie information**, with your language (e.g. `nb-NO`).
+
+Wrong match? Open the movie and click **Fix match** (admins) to correct the title, year or type.
+
+## Now playing on the tablet
+
+The tablet shows a full-screen *Now playing* view (poster, title, which device, progress and when it
+ends) whenever something plays, whether in Stratum, in VLC through the network drive, or in the TV's
+media player (DLNA). Tap it to see the stats; turn it off in the tablet's settings.
+
+Playback outside Stratum is noticed by a small read-only helper (`stratum-watch.service`) that looks at
+which media files the network drive and the TV media server have open. Name your devices under
+**Administration → Network devices** to see "LG TV" instead of an address. For the TV media server the
+position is an estimate from when playback started.
 
 ## Electricity cost
 

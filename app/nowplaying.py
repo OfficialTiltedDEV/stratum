@@ -39,6 +39,7 @@ class NowPlaying:
         self.lock = threading.Lock()
         self.sessions = {}
         self.night = {"on": False, "until": 0, "by": "", "since": 0}
+        self.external_source = lambda: []  # playback seen through the network drive / TV media server
 
     def heartbeat(self, user, client, item):
         item.update(user=user, t=time.time())
@@ -57,6 +58,10 @@ class NowPlaying:
             for k in [k for k, v in self.sessions.items() if now - v["t"] > STALE_AFTER]:
                 del self.sessions[k]
             items = [dict(v) for v in self.sessions.values()]
+        try:
+            items += self.external_source()
+        except Exception as e:
+            print("now playing (external) error:", e, flush=True)
         items.sort(key=lambda v: (v.get("paused", False), -v["started"]))
         return items
 

@@ -1,0 +1,23 @@
+[Unit]
+Description=Stratum: notice movies played through the network drive or the TV media server
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py --data /var/lib/stratum watch
+Restart=always
+RestartSec=10
+Nice=10
+# Read-only except for Stratum's data folder; only the rights needed to see other programs' open files.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/stratum
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target
