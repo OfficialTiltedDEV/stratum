@@ -98,7 +98,7 @@ function skeleton() {
      <div class="chart" id="net-chart"></div></section>
     <section class="tile t-sto"><h2>Storage<span class="r" id="sto-sum"></span></h2><div class="vols" id="vols"></div></section>
     <section class="tile t-sys"><h2>System</h2>
-     <div class="status"><div><div class="sub-h">services</div><div class="list" id="svcs"></div></div>
+     <div class="status"><div class="svc-row"><div class="sub-h">services</div><div id="svcs"></div></div>
       <div><div class="sub-h">disks &amp; sensors</div><div class="list" id="temps"></div></div></div>
      <div class="lib" id="lib"></div></section>
    </main>
@@ -173,14 +173,17 @@ function render(s) {
   const seen = new Set(vols.map(v => v.total + ':' + v.used));
   s.disks.forEach(d => { if (!seen.has(d.total + ':' + d.used)) vols.push({n: d.mount, sub: d.device.replace('/dev/', ''), ...d}); });
   $('#sto-sum').textContent = `${s.disks.length} volume(s)`;
-  $('#vols').innerHTML = vols.slice(0, 5).map(v => `<div class="vol"><div class="row"><span class="n">${esc(v.n)}<small>${esc(v.sub)}</small></span>
+  // fullest first, so a disk running out of space is always on the first page
+  vols.sort((x, y) => (y.percent >= 85) - (x.percent >= 85));
+  pageList($('#vols'), vols.map(v => `<div class="vol"><div class="row"><span class="n">${esc(v.n)}<small>${esc(v.sub)}</small></span>
      <span class="p" style="color:${col(v.percent, 'var(--text)')}">${Math.round(v.percent)}%</span></div>
      <div class="bar"><b style="width:${v.percent}%;background:${col(v.percent)}"></b></div>
-     <div class="s">${B(v.free)} free of ${B(v.total)}</div></div>`).join('') || '<div class="none">no volumes</div>';
+     <div class="s">${B(v.free)} free of ${B(v.total)}</div></div>`), '<div class="none">no volumes</div>', $('#sto-sum'));
 
-  $('#svcs').innerHTML = s.services.length ? s.services.map(v => `<div class="it"><span class="led ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"></span>
-     <span>${esc(v.name)}</span><b style="color:${v.state === 'active' ? 'var(--ok)' : v.state === 'failed' ? 'var(--bad)' : 'var(--faint)'}">${esc(v.state)}</b></div>`).join('')
-    : '<div class="none">none monitored</div>';
+  // services: a compact row of pills, problems first
+  $('#svcs').innerHTML = s.services.length ? [...s.services].sort((x, y) => (y.state !== 'active') - (x.state !== 'active')).map(v =>
+    `<span class="svc ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"><span class="led ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"></span>${esc(v.name)}${v.state === 'active' ? '' : ' · ' + esc(v.state)}</span>`).join('')
+    : '<span class="none">no services monitored</span>';
   const raid = s.raid.map(r => `<div class="it"><span class="led ${r.degraded ? 'bad' : ''}"></span><span>${esc(r.name)} ${esc(r.level)}</span><b>${r.degraded ? 'DEGRADED' : 'ok'}</b></div>`).join('');
   const disks = (s.disk_health || []).map(d => `<div class="it"><span class="led ${d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : d.status === 'ok' ? '' : 'off'}"></span>
      <span>${esc(d.model)}</span><b>${d.life_left != null ? d.life_left + '%' : d.status}</b></div>`).join('');
@@ -190,8 +193,14 @@ function render(s) {
   pill.className = 'alert-pill' + (crit ? ' crit' : warn ? ' warn' : al.length ? ' info' : '');
   const fanRows = (s.fans || []).filter(f => f.rpm > 0 || (s.fans || []).length <= 3).slice(0, 3).map(f => `<div class="it">
      <span class="led ${f.rpm > 0 ? '' : 'bad'}"></span><span>${esc(f.label)}</span><b>${f.rpm} rpm</b></div>`).join('');
-  $('#temps').innerHTML = disks + fanRows + raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
-     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid || disks || fanRows ? '' : '<div class="none">no sensors</div>'));
+  // Problems first, then disks, fans and temperatures. If they don't all fit, show one page at a time.
+  const tempRows = s.temperatures.slice(0, 6).map(x => `<div class="it"><span>${esc(x.label)}</span>
+     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('');
+  const split = h => h.split(/(?=<div class="it">)/).filter(x => x.trim());
+  let rows = [...split(raid), ...split(disks), ...split(fanRows), ...split(tempRows)];
+  const isBad = r => /led (bad|warn)/.test(r) || /var\(--(bad|warn)\)/.test(r);
+  rows = [...rows.filter(isBad), ...rows.filter(r => !isBad(r))];
+  pageList($('#temps'), rows, '<div class="none">no sensors</div>');
   // bottom of the System tile: what's playing, or cost / price / devices
   const kr = c => (c || '').toLowerCase() === 'nok' || (c || '').toLowerCase() === 'sek' ? 'kr' : (c || '');
   const now = s.now || [], e = s.energy, dv = s.devices;
@@ -252,6 +261,27 @@ function start() { skeleton(); poll(); }
 // ------------------------------------------------- clock, dimming, burn-in, wake lock
 // Thumbnails that fail to load are hidden (inline handlers are blocked by the page's security policy).
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
+
+// ------------------------------------------------- lists that page when they don't fit
+// A list gets the rows that fit in its box; extra rows are shown on the next page every 6 seconds.
+const pages = new WeakMap();
+function pageList(el, rows, empty, labelEl) {
+  if (!el) return;
+  if (!rows.length) { el.innerHTML = empty; return; }
+  el.innerHTML = rows[0];
+  const rowH = (el.firstElementChild && el.firstElementChild.getBoundingClientRect().height) || 20;
+  const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+  const cols = (getComputedStyle(el).gridTemplateColumns || 'x').split(' ').length;
+  const fit = Math.max(1, Math.floor((el.clientHeight + gap) / (rowH + gap))) * cols;
+  const n = Math.ceil(rows.length / fit);
+  const st = pages.get(el) || {page: 0, at: Date.now()};
+  if (Date.now() - st.at > 6000) { st.page++; st.at = Date.now(); }
+  st.page %= n;
+  pages.set(el, st);
+  el.innerHTML = rows.slice(st.page * fit, st.page * fit + fit).join('');
+  const label = labelEl || (el.previousElementSibling && el.previousElementSibling.classList.contains('sub-h') ? el.previousElementSibling : el);
+  if (n > 1) label.setAttribute('data-page', `${st.page + 1}/${n}`); else label.removeAttribute('data-page');
+}
 
 // ----------------------------------------------------- full-screen now playing
 // When something starts playing anywhere (Stratum, VLC on the network drive, the TV's media player),

@@ -235,3 +235,34 @@ body.alert-crit::after{animation:edge-pulse 2.4s ease-in-out infinite}
  font-family:var(--mono);font-size:calc(var(--u)*1.2);color:rgba(255,255,255,.45);letter-spacing:.1em}
 @media (orientation:portrait){.nowfull .nf-inner{flex-direction:column;justify-content:center;text-align:center}
  .nowfull .nf-poster{height:46vh}.nowfull .nf-k{justify-content:center}.nowfull .nf-bar{margin-left:auto;margin-right:auto}}
+
+/* System tile: the lists live inside their box (no spilling under the boxes below) */
+.status > div{min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.status .list{flex:1;min-height:0;overflow:hidden;position:relative;align-content:start}
+.sub-h[data-page]::after{content:"  ·  page " attr(data-page);color:var(--faint)}
+.t-sys .lib{flex:none}
+.list .it span:not(.led){min-width:0}
+
+/* System tile, take 2: services as one row of pills, disks & sensors across the full width in two columns */
+.t-sys .status{display:flex;flex-direction:column;gap:calc(var(--u)*1.1)}
+.t-sys .svc-row{flex:none}
+#svcs{display:flex;flex-wrap:wrap;gap:calc(var(--u)*.5) calc(var(--u)*.8);max-height:calc(var(--u)*5.6);overflow:hidden}
+.svc{display:inline-flex;align-items:center;gap:calc(var(--u)*.6);font-size:calc(var(--u)*1.2);padding:calc(var(--u)*.3) calc(var(--u)*.8);
+ border:1px solid var(--line2);border-radius:99px;white-space:nowrap}
+.svc.bad{border-color:var(--bad);color:var(--bad)}.svc.off{color:var(--dim)}
+.t-sys .status > div:last-child{flex:1}
+#temps{grid-template-columns:1fr 1fr;column-gap:calc(var(--u)*1.6)}
+@media (orientation:portrait){#temps{grid-template-columns:1fr 1fr}}
+.t-sys .lib div{padding:calc(var(--u)*.6)}
+.t-sys .lib b{font-size:calc(var(--u)*2)}
+/* services on a single line next to its label (problems are sorted first, so they are never the ones cut off) */
+.t-sys .svc-row{display:flex;flex-direction:row;align-items:center;gap:calc(var(--u)*.8);min-width:0}
+.t-sys .svc-row .sub-h{margin:0;flex:none}
+#svcs{flex-wrap:nowrap;max-height:none;min-width:0;overflow:hidden;
+ mask-image:linear-gradient(90deg,#000 85%,transparent);-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent)}
+.t-sys .lib{margin-top:calc(var(--u)*.8)}
+.t-sys .lib div{padding:calc(var(--u)*.4) calc(var(--u)*.6)}
+.t-sys .lib b{font-size:calc(var(--u)*1.7);line-height:1.1}
+.t-sys .status .sub-h{margin-bottom:calc(var(--u)*.4)}
+.t-sto .vols{flex:1;min-height:0}
+#sto-sum[data-page]::after{content:"  ·  page " attr(data-page);color:var(--faint)}
