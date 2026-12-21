@@ -33,6 +33,7 @@ If your server was installed before the `update` command existed, run this once 
 | `sudo stratum update` | Install the newest version |
 | `sudo stratum remote-access` | Reach Stratum from anywhere with Tailscale |
 | `sudo stratum network-share` | Windows/Mac network drive (Samba) |
+| `sudo stratum dlna` | Let smart TVs find your movies, music and photos (DLNA) |
 | `sudo stratum adduser NAME [--admin] [--readonly]` | Create a Stratum account |
 | `sudo stratum passwd NAME` / `deluser NAME` / `users` | Manage accounts |
 
@@ -68,6 +69,7 @@ If your server was installed before the `update` command existed, run this once 
 - **Status light & spoken alerts**: at night the tablet can become a soft green / amber / red glow, and
   read new alerts out loud.
 - **New device alert**: a push notification when an unknown device joins your network.
+- **Smart-TV streaming (DLNA)**: one command lets LG, Samsung and other TVs find and play your movies.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -207,6 +209,29 @@ On Debian/Ubuntu the installer turns on `unattended-upgrades`, which installs se
 day. **Overview → Updates** shows pending updates, the last run and whether a restart is needed;
 **Administration → Updates & power** has *Check now*, *Install updates now* and *Restart server*.
 Stratum never restarts the server by itself.
+
+## Watching on your TV
+
+**LG, Samsung, Sony, Philips and most other smart TVs:** run
+
+    sudo stratum dlna
+
+This installs MiniDLNA (ReadyMedia), the standard home-media server, and points it at your media
+shares. The TV then finds **"Stratum (your-server)"** by itself:
+
+- **LG (webOS):** press **Home** on the remote → open **Media Player** (or check the input/devices
+  list) → **Stratum** → Movies.
+- **Samsung:** **Source** → **Stratum**.
+- **Others:** look for *Media Player*, *Media Server* or *DLNA*; or use **VLC** → *Local network*.
+
+Movies play directly at full quality (MKV included) with no app or login on the TV. New files show up
+by themselves. Run `sudo stratum dlna` again after adding or changing media shares.
+DLNA has no password: anything on your home network can browse your media this way.
+
+**Android TV / Google TV / Apple TV:** install **VLC** (or Kodi / Infuse) and open the network share
+`192.168.x.x` → **Media** with your network-drive login (`sudo stratum network-share`).
+
+**Any TV with a web browser:** open `http://SERVER-IP:8088` and use Stratum's own player.
 
 ## Electricity cost
 
