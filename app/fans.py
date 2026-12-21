@@ -186,6 +186,13 @@ class Controller:
                 tried.append(f"1: {e.strerror or e}")
             candidates = [] if ok else list(AUTO_MODES)
         else:
+            # Some chips (e.g. ITE on Gigabyte boards) reuse the manual power value as the starting point of
+            # their automatic mode: put the motherboard's own value back first, while still in manual mode.
+            if str(o.get("pwm", "")).isdigit():
+                try:
+                    self._write(pwm_path, o["pwm"])
+                except OSError:
+                    pass
             candidates = ([o["enable"]] if o.get("enable") not in (None, "") else []) + \
                 [m for m in AUTO_MODES if m != o.get("enable")]
         for mode in candidates:
