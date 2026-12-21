@@ -181,7 +181,12 @@ def updates():
 
 
 def collect(data_dir):
-    data = {"collected_at": int(time.time()), "smart": smart_disks(), "updates": updates()}
+    from . import storage
+    try:
+        disks = storage.inventory()
+    except Exception as e:
+        disks = {"error": str(e)}
+    data = {"collected_at": int(time.time()), "smart": smart_disks(), "updates": updates(), "storage": disks}
     _write_for_service(data_dir, HEALTH_FILE, json.dumps(data, indent=1))
     return data
 
@@ -202,8 +207,70 @@ def request_action(data_dir, name):
         f.write(str(int(time.time())))
 
 
+STORAGE_STATUS = "storage-status.json"
+
+
+def request_storage(data_dir, req):
+    """Queue a disk operation for the root helper (it re-checks everything before acting)."""
+    d = os.path.join(data_dir, ACTIONS_DIR)
+    os.makedirs(d, exist_ok=True)
+    req = dict(req, id=f"{int(time.time())}-{os.getpid()}", requested=int(time.time()))
+    tmp = os.path.join(d, ".storage.tmp")
+    with open(tmp, "w") as f:
+        json.dump(req, f)
+    os.replace(tmp, os.path.join(d, f"storage-{req['id']}.json"))
+    _status(data_dir, {"id": req["id"], "op": req.get("op"), "state": "queued", "log": [], "time": int(time.time())})
+    return req["id"]
+
+
+def _status(data_dir, st):
+    _write_for_service(data_dir, STORAGE_STATUS, json.dumps(st))
+
+
+def storage_status(data_dir):
+    try:
+        with open(os.path.join(data_dir, STORAGE_STATUS)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _run_storage(data_dir, path):
+    from . import storage
+    try:
+        with open(path) as f:
+            req = json.load(f)
+    finally:
+        os.unlink(path)
+    log = []
+    st = {"id": req.get("id"), "op": req.get("op"), "state": "running", "log": log, "time": int(time.time())}
+    _status(data_dir, st)
+    op = storage.OPS.get(req.get("op"))
+    try:
+        if not op:
+            raise RuntimeError("Unknown disk operation")
+        if time.time() - req.get("requested", 0) > 600:
+            raise RuntimeError("This request is more than 10 minutes old. Nothing was changed; please try again.")
+        op(req, data_dir, log)
+        st["state"] = "done"
+    except Exception as e:
+        st["state"] = "failed"
+        log.append(str(e))
+    st["time"] = int(time.time())
+    _status(data_dir, st)
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with open(os.path.join(data_dir, "storage.log"), "a") as f:
+            f.write(f"[{stamp}] {req.get('op')} {req.get('device') or req.get('mount')} by {req.get('by')}: "
+                    f"{st['state']}: {' | '.join(log)}\n")
+    except OSError:
+        pass
+
+
 def run_actions(data_dir):
     d = os.path.join(data_dir, ACTIONS_DIR)
+    for f in sorted(glob.glob(os.path.join(d, "storage-*.json"))):
+        _run_storage(data_dir, f)
     wanted = []
     for name in ACTIONS:
         p = os.path.join(d, name)
@@ -211,6 +278,7 @@ def run_actions(data_dir):
             os.unlink(p)
             wanted.append(name)
     if not wanted:
+        collect(data_dir)  # refresh the disk list after any disk operation
         return
     log = []
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")

@@ -3,6 +3,7 @@
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -104,6 +105,8 @@ ROUTES = {
     ("POST", "/api/admin/notify"): ("notify_save", "admin"),
     ("POST", "/api/admin/notify/test"): ("notify_test", "admin"),
     ("POST", "/api/admin/action"): ("admin_action", "admin"),
+    ("GET", "/api/admin/storage"): ("storage_get", "admin"),
+    ("POST", "/api/admin/storage"): ("storage_request", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
     ("POST", "/api/panel/pair"): ("panel_pair", "public"),
     ("GET", "/api/panel/pair-status"): ("panel_pair_status", "public"),
@@ -721,6 +724,57 @@ class Handler(BaseHTTPRequestHandler):
         health.request_action(self.app.store.dir, action)
         print(f"action: admin '{self.user['name']}' requested '{action}'", flush=True)
         self._json({"ok": True, "queued": action})
+
+    # ---------------------------------------------------- disks
+
+    def storage_get(self):
+        h = health.load(self.app.store.dir) or {}
+        smart = {d["device"]: d for d in (h.get("smart") or {}).get("disks", [])}
+        disks = h.get("storage") if isinstance(h.get("storage"), list) else []
+        shares = self.app.store.all_shares()
+        for d in disks:
+            d["health"] = smart.get(d["path"])
+            d["shares"] = [s["name"] for s in shares for m in d["mounts"] if s["path"] == m or s["path"].startswith(m + "/")]
+            if d["state"] == "stratum":
+                try:
+                    m = next(x for x in d["mounts"] if x.startswith("/srv/stratum/disks/"))
+                    u = shutil.disk_usage(m)
+                    d["usage"] = {"mount": m, "total": u.total, "used": u.used, "free": u.free}
+                except (StopIteration, OSError):
+                    pass
+        self._json({"disks": disks, "age": int(time.time() - h["collected_at"]) if h else None,
+                    "error": h.get("storage", {}).get("error") if isinstance(h.get("storage"), dict) else None,
+                    "status": health.storage_status(self.app.store.dir)})
+
+    def storage_request(self):
+        b = self._body_json()
+        op = b.get("op")
+        if op not in ("format", "attach", "detach"):
+            raise HttpError(400, "Unknown disk operation")
+        req = {"op": op, "by": self.user["name"]}
+        if op in ("format", "attach"):
+            name = str(b.get("name", "")).strip()
+            if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,31}$", name):
+                raise HttpError(400, "Names use letters, digits, spaces, - or _ (max 32)")
+            try:
+                req.update(device=str(b["device"]), serial=str(b.get("serial") or ""), size=int(b["size"]),
+                           name=name, media=bool(b.get("media")), part=str(b.get("part") or ""))
+            except (KeyError, TypeError, ValueError):
+                raise HttpError(400, "Missing disk details")
+        if op == "format":
+            # Erasing needs the admin's password and the disk's name typed out.
+            if not self.app.store.verify(self.user["name"], str(b.get("password", ""))):
+                raise HttpError(403, "Wrong password")
+            if str(b.get("confirm", "")).strip() != req["device"].rsplit("/", 1)[-1]:
+                raise HttpError(400, "Type the disk's name exactly to confirm")
+        if op == "detach":
+            req["mount"] = str(b.get("mount", ""))
+        st = health.storage_status(self.app.store.dir)
+        if st and st.get("state") in ("queued", "running") and time.time() - st.get("time", 0) < 3600:
+            raise HttpError(409, "Another disk operation is still running")
+        rid = health.request_storage(self.app.store.dir, req)
+        print(f"storage: admin '{self.user['name']}' requested {op} on {req.get('device') or req.get('mount')}", flush=True)
+        self._json({"ok": True, "id": rid})
 
     # ---------------------------------------------------- now playing & movie night
 

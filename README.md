@@ -70,6 +70,8 @@ If your server was installed before the `update` command existed, run this once 
   read new alerts out loud.
 - **New device alert**: a push notification when an unknown device joins your network.
 - **Smart-TV streaming (DLNA)**: one command lets LG, Samsung and other TVs find and play your movies.
+- **Disks page**: set up new drives, attach drives that already have files, and detach drives
+  safely, all from the browser.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -209,6 +211,25 @@ On Debian/Ubuntu the installer turns on `unattended-upgrades`, which installs se
 day. **Overview → Updates** shows pending updates, the last run and whether a restart is needed;
 **Administration → Updates & power** has *Check now*, *Install updates now* and *Restart server*.
 Stratum never restarts the server by itself.
+
+## Adding drives (Disks page)
+
+1. Shut down (`sudo poweroff`), fit the drive (SATA data + power cable), and start the server.
+2. In Stratum open **Storage → Disks** (admins). It lists every drive:
+   - **System disk**: Debian runs from it. Stratum never changes it.
+   - **New / empty** → **Set up this disk**: formats it as one ext4 partition, attaches it at every
+     start-up, and adds it as a share (tick *movies, music & photos* to create Movies, TV, Music and
+     Photos folders and show it in the media library).
+   - **Has files** → **Use it & keep files** (nothing is erased; ext4, NTFS, exFAT, FAT, XFS, Btrfs) or
+     **Erase & set up**.
+   - **In use by Stratum** → **Detach safely** before unplugging it.
+3. Erasing asks for your Stratum password and for the disk's name (e.g. `sdb`) typed out. The root
+   helper checks again just before it acts that it is still the same physical disk (serial number and
+   size) and that it isn't the system disk or in use; if anything changed, nothing happens.
+
+New disks are mounted under `/srv/stratum/disks/NAME` with `nofail`, so the server still starts if a drive
+is missing. The Windows network drive and the TV media server are updated automatically. Every disk
+operation is logged in `/var/lib/stratum/storage.log`.
 
 ## Watching on your TV
 

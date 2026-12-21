@@ -165,7 +165,7 @@ function shell() {
    </header>
    <nav class="side">
     <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}
-    <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}
+    <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') : ''}
     <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
     <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
     <div class="grow"></div>
@@ -229,7 +229,7 @@ function navigate() {
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
-    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal};
+    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);
@@ -1144,6 +1144,110 @@ async function viewAdmin() {
       } catch (err) { fail(err); }
     }
   });
+}
+
+// ---------------------------------------------------------------- disks
+function modal(html) {
+  const m = document.createElement('div');
+  m.className = 'modal';
+  m.innerHTML = `<div class="modal-box">${html}</div>`;
+  m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-close]')) m.remove(); });
+  document.body.appendChild(m);
+  return m;
+}
+
+async function viewDisks() {
+  if (!ME.user.admin) return viewDashboard();
+  view().innerHTML = pageHead('storage / disks', 'Disks', 'Set up new drives, attach drives that already have files, and detach drives safely.',
+    `<button id="dk-refresh">${icon('refresh')} Look for disks</button>`) + '<div id="dk-status"></div><div id="dk-list"><div class="empty">loading…</div></div>';
+  let data = null, pollTimer = null, wasBusy = false;
+  const state = {system: ['System disk', '', 'Debian runs from this disk. Stratum never changes it.'],
+    stratum: ['In use by Stratum', 'good', ''], mounted: ['In use', 'warn', 'Mounted by something else, so Stratum leaves it alone.'],
+    empty: ['New / empty', 'info', 'Ready to set up.'], has_data: ['Has files', 'warn', 'You can use it and keep the files, or erase it.']};
+  const kind = d => d.bus === 'usb' ? 'USB drive' : d.bus === 'nvme' ? 'NVMe SSD' : d.rotational ? 'Hard drive' : 'SSD';
+
+  const draw = () => {
+    const st = data.status, busy = st && (st.state === 'queued' || st.state === 'running');
+    $('#dk-status').innerHTML = st && (busy || Date.now() / 1000 - st.time < 600) ? `<div class="alert-box ${st.state === 'failed' ? 'crit' : busy ? 'info' : 'ok'}" style="margin-bottom:12px">
+       <div class="al-icon">${icon(st.state === 'failed' ? 'alert' : busy ? 'refresh' : 'disk')}</div><div class="al-body">
+       <div class="al-k">${{queued: 'waiting to start', running: 'working…', done: 'finished', failed: 'failed'}[st.state]} · ${esc(st.op)}</div>
+       <div class="al-m">${(st.log || []).map(esc).join('<br>') || (busy ? 'This can take a minute. You can leave this page.' : '')}</div></div></div>` : '';
+    $('#dk-list').innerHTML = data.error ? `<div class="err">${esc(data.error)}</div>` : !data.disks.length ? `<div class="empty">No disks listed yet. Click <b>Look for disks</b>.</div>` :
+      `<div class="share-cards">${data.disks.map((d, i) => {
+        const [label, cls, note] = state[d.state] || [d.state, '', ''];
+        const h = d.health;
+        return `<section class="panel"><div class="ph">${icon('disk')} ${esc(d.name)}<span class="right"><span class="pill ${cls}">${label}</span></span></div><div class="pb">
+          <div style="font-weight:600;font-size:15px">${esc(d.model)}</div>
+          <div class="sub">${bytes(d.size)} · ${kind(d)}${d.serial ? ' · ' + esc(d.serial) : ''}</div>
+          ${h ? `<div class="sub" style="margin-top:6px">health: <b style="color:${h.status === 'ok' ? 'var(--ok)' : h.status === 'fail' ? 'var(--bad)' : 'var(--warn)'}">${h.status === 'ok' ? 'healthy' : h.status}</b>${h.life_left != null ? ' · ' + h.life_left + '% life left' : ''}${h.temp != null ? ' · ' + h.temp + '°C' : ''}</div>` : ''}
+          ${d.usage ? `<div class="meter" style="margin-top:10px"><i style="width:${d.usage.used / d.usage.total * 100}%;background:${col(d.usage.used / d.usage.total * 100)}"></i></div>
+            <div class="sub">${bytes(d.usage.free)} free of ${bytes(d.usage.total)} · share${d.shares.length > 1 ? 's' : ''}: ${esc(d.shares.join(', ') || '—')}</div>` : ''}
+          ${d.parts.length && d.state !== 'stratum' ? `<div class="sub" style="margin-top:8px">${d.parts.map(p => `${esc(p.name)}: ${esc(p.fstype || 'unknown')}${p.label ? ' “' + esc(p.label) + '”' : ''} · ${bytes(p.size)}`).join('<br>')}</div>` : ''}
+          ${note ? `<div class="sub" style="margin-top:8px">${d.state === 'has_data' && !(d.attachable && d.attachable.length)
+            ? "Its contents can't be attached (for example an installer stick or an unknown format). You can erase it." : note}</div>` : ''}
+          <div class="toolbar" style="margin:12px 0 0">
+           ${d.state === 'empty' ? `<button class="primary" data-op="format" data-i="${i}" ${busy ? 'disabled' : ''}>${icon('plus')} Set up this disk</button>` : ''}
+           ${d.attachable && d.attachable.length ? `<button class="primary" data-op="attach" data-i="${i}" ${busy ? 'disabled' : ''}>Use it &amp; keep files</button>` : ''}
+           ${d.state === 'has_data' ? `<button class="danger" data-op="format" data-i="${i}" ${busy ? 'disabled' : ''}>${icon('trash')} Erase &amp; set up</button>` : ''}
+           ${d.state === 'stratum' && d.usage ? `<button data-op="detach" data-i="${i}" ${busy ? 'disabled' : ''}>Detach safely</button>
+             <a href="${route(['files', d.shares[0] || ''])}"><button>${icon('folder')} Open</button></a>` : ''}
+          </div></div></section>`; }).join('')}</div>
+      <div class="sub" style="margin-top:12px">Disk list ${data.age != null ? 'checked ' + uptime(data.age) + ' ago' : 'not checked yet'}. New drives appear after <b>Look for disks</b>.</div>`;
+    if (busy !== wasBusy || busy) { clearTimeout(pollTimer); pollTimer = setTimeout(load, busy ? 2000 : 0); }
+    if (wasBusy && !busy && st) toast(st.state === 'done' ? 'disk operation finished' : 'disk operation failed', st.state !== 'done');
+    wasBusy = busy;
+  };
+  const load = async () => { try { data = await api('api/admin/storage'); draw(); } catch (e) { fail(e); } };
+  const send = async body => {
+    try { await api('api/admin/storage', {method: 'POST', body}); toast('started'); wasBusy = true; setTimeout(load, 1500); return true; }
+    catch (e) { fail(e); return false; }
+  };
+  $('#dk-refresh').onclick = async () => {
+    try { await api('api/admin/action', {method: 'POST', body: {action: 'refresh'}}); toast('looking for disks…'); setTimeout(load, 5000); } catch (e) { fail(e); }
+  };
+  $('#dk-list').onclick = e => {
+    const b = e.target.closest('[data-op]'); if (!b) return;
+    const d = data.disks[+b.dataset.i], base = {device: d.path, serial: d.serial, size: d.size};
+    const suggested = d.size > 1.5e12 ? 'Storage' : 'Disk ' + d.name;
+    if (b.dataset.op === 'detach') {
+      if (confirm(`Detach ${d.model}? Its share (${d.shares.join(', ')}) disappears until you attach it again. Files on the disk are kept.`))
+        send({op: 'detach', mount: d.usage.mount});
+      return;
+    }
+    if (b.dataset.op === 'attach') {
+      const m = modal(`<h3>Use ${esc(d.model)} and keep its files</h3>
+        <form class="form" style="max-width:none"><div class="sub">Nothing is erased. The drive is attached at every start-up and appears as a share.</div>
+        ${d.attachable.length > 1 ? `<label>partition<select name="part">${d.attachable.map(p => `<option value="${esc(p.path)}">${esc(p.name)} · ${esc(p.fstype)} · ${bytes(p.size)}${p.label ? ' · ' + esc(p.label) : ''}</option>`).join('')}</select></label>`
+          : `<input type="hidden" name="part" value="${esc(d.attachable[0].path)}">`}
+        <label>share name<input type="text" name="name" value="${esc(d.attachable[0].label || suggested)}" required maxlength="32"></label>
+        <label class="check"><input type="checkbox" name="media"> it has movies, music or photos (show them in the media library)</label>
+        <div class="toolbar" style="margin:0"><button class="primary" type="submit">Attach</button><button type="button" data-close>Cancel</button></div></form>`);
+      m.querySelector('form').onsubmit = async ev => {
+        ev.preventDefault(); const f = new FormData(ev.target);
+        if (await send({...base, op: 'attach', part: f.get('part'), name: f.get('name'), media: !!f.get('media')})) m.remove();
+      };
+      return;
+    }
+    const m = modal(`<h3>Set up ${esc(d.model)}</h3>
+      <form class="form" style="max-width:none">
+      ${d.state === 'has_data' ? `<div class="alert-box crit" style="padding:10px 12px"><div class="al-body"><div class="al-k">this erases the disk</div>
+        <div class="al-m">Everything on <b>${esc(d.model)}</b> (${bytes(d.size)}) will be deleted for good: ${d.parts.map(p => esc(p.fstype || 'unknown') + (p.label ? ' “' + esc(p.label) + '”' : '')).join(', ') || 'all data'}.</div></div></div>`
+        : `<div class="sub">The disk is formatted as one ext4 partition, attached at every start-up, and added as a share.</div>`}
+      <label>name<input type="text" name="name" value="${esc(suggested)}" required maxlength="32"></label>
+      <label class="check"><input type="checkbox" name="media" checked> use for movies, music &amp; photos (creates Movies, TV, Music and Photos folders)</label>
+      <div class="sub">To confirm, type the disk's name: <code>${esc(d.name)}</code></div>
+      <input type="text" name="confirm" placeholder="${esc(d.name)}" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <label>your Stratum password<input type="password" name="password" autocomplete="current-password" required></label>
+      <div class="toolbar" style="margin:0"><button class="danger" type="submit">${d.state === 'has_data' ? 'Erase and set up' : 'Format and set up'}</button><button type="button" data-close>Cancel</button></div></form>`);
+    m.querySelector('form').onsubmit = async ev => {
+      ev.preventDefault(); const f = new FormData(ev.target);
+      if (f.get('confirm').trim() !== d.name) return toast(`type ${d.name} exactly`, true);
+      if (await send({...base, op: 'format', name: f.get('name'), media: !!f.get('media'), confirm: f.get('confirm').trim(), password: f.get('password')})) m.remove();
+    };
+  };
+  cleanup = () => clearTimeout(pollTimer);
+  await load();
+  api('api/admin/action', {method: 'POST', body: {action: 'refresh'}}).then(() => setTimeout(load, 5000)).catch(() => {});
 }
 
 // ---------------------------------------------------------------- terminal

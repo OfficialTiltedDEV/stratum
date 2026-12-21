@@ -105,6 +105,10 @@ if ! command -v ffmpeg >/dev/null; then
   esac
 fi
 
+# Tools for the Disks page (partitioning and file systems).
+command -v sfdisk >/dev/null 2>&1 || [ -x /usr/sbin/sfdisk ] || pkg_install fdisk || pkg_install util-linux || true
+command -v mkfs.ext4 >/dev/null 2>&1 || [ -x /usr/sbin/mkfs.ext4 ] || pkg_install e2fsprogs || true
+
 echo "==> Disk health monitoring (smartmontools)"
 command -v smartctl >/dev/null 2>&1 || [ -x /usr/sbin/smartctl ] || pkg_install smartmontools ||
   echo "Couldn't install smartmontools; disk health will show as unavailable."
