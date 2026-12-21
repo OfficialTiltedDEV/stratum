@@ -1,5 +1,5 @@
 /* Stratum browser terminal (shared by the main site and the tablet panel) */
-.st-term{display:flex;flex-direction:column;height:100%;min-height:0;background:#0b0e13;border:1px solid #1f242d;border-radius:8px;overflow:hidden}
+.st-term{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:#0b0e13;border:1px solid #1f242d;border-radius:8px;overflow:hidden}
 .st-screen{flex:1;min-height:0;padding:8px 4px 4px 10px}
 .st-screen .xterm{height:100%}
 .st-screen .xterm-viewport{background:#0b0e13!important}
@@ -10,3 +10,15 @@
 .st-keys button.on{background:#5b8cff;border-color:#5b8cff;color:#fff}
 .st-status{margin-left:auto;font:12px ui-monospace,Menlo,Consolas,monospace;color:#8a94a3}
 .st-status.ok{color:#3ecf8e}.st-status.bad{color:#f0525f}
+.st-paste{position:absolute;inset:0;background:#0008;display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;z-index:5}
+.st-paste[hidden]{display:none}
+.st-paste-box{width:min(560px,100%);background:#111419;border:1px solid #2a313c;border-radius:10px;padding:14px;display:grid;gap:10px;
+ box-shadow:0 10px 40px #0009}
+.st-paste-h{font:600 15px system-ui,sans-serif;color:#e3e7ed}
+.st-paste-sub{font:13px system-ui,sans-serif;color:#8a94a3}
+.st-paste textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:90px;background:#0b0e13;color:#e3e7ed;border:1px solid #2a313c;
+ border-radius:6px;padding:8px;font:16px ui-monospace,Menlo,Consolas,monospace}  /* 16px: iPhone doesn't zoom in */
+.st-paste textarea:focus{outline:none;border-color:#5b8cff}
+.st-paste-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.st-paste-btns button{font:500 14px system-ui,sans-serif;height:38px;padding:0 14px;border-radius:6px;border:1px solid #2a313c;background:#161a21;color:#e3e7ed;cursor:pointer}
+.st-paste-btns button.primary{background:#5b8cff;border-color:#5b8cff;color:#fff}

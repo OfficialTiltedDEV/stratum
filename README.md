@@ -54,6 +54,8 @@ If your server was installed before the `update` command existed, run this once 
 - **Tablet display** (`/panel`): an always-on full-screen stats screen for a tablet next to the
   server. Pair it once with a code; it can only show stats.
 - **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
+  Paste with Ctrl+V (Ctrl+Shift+C copies), or with the **Paste** button on phones and tablets: it
+  opens a box to paste into, then **Insert** or **Insert & run**.
 - **Disk health & alerts**: SMART status, wear and temperature for every disk, and alerts (failing
   disk, disk almost full, CPU overheating, stopped service, degraded RAID, restart needed) on the
   dashboard, the tablet, and as push notifications on your phone.
