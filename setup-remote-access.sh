@@ -45,14 +45,19 @@ read -r ans </dev/tty || ans=n
 case "$ans" in
   n*|N*) ;;
   *)
-    if tailscale serve --bg "$PORT" >/dev/null 2>&1; then
+    echo
+    echo "If HTTPS isn't switched on for your Tailscale account yet, Tailscale prints a link below"
+    echo "and waits. Open the link on your phone or PC, enable HTTPS, and this continues by itself."
+    echo "(Or press Ctrl+C to skip; everything else is already set up.)"
+    echo
+    if timeout 600 tailscale serve --bg "$PORT"; then
       HTTPS="https://$NAME"
     else
       echo
-      echo "Tailscale needs HTTPS switched on for your account first:"
+      echo "Skipped the https address. To add it later:"
       echo "  1. Open https://login.tailscale.com/admin/dns"
       echo "  2. Turn on MagicDNS (if it is off) and, under HTTPS Certificates, click Enable HTTPS"
-      echo "  3. Run this again:  sudo stratum remote-access"
+      echo "  3. Run:  sudo tailscale serve --bg $PORT"
     fi
     ;;
 esac
