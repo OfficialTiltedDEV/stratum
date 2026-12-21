@@ -242,7 +242,7 @@ function viewDashboard() {
       <div class="stat-row"><div><div class="k">load 1m</div><div class="v">${s.cpu.load[0].toFixed(2)}</div></div>
       <div><div class="k">5m</div><div class="v">${s.cpu.load[1].toFixed(2)}</div></div>
       <div><div class="k">15m</div><div class="v">${s.cpu.load[2].toFixed(2)}</div></div>
-      <div><div class="k">cores</div><div class="v">${h.cores}</div></div></div>`;
+      <div><div class="k">${s.cpu.power_w != null ? 'power' : 'cores'}</div><div class="v">${s.cpu.power_w != null ? s.cpu.power_w.toFixed(1) + ' W' : h.cores}</div></div></div>`;
     $('#d-mem').innerHTML = `<div class="row"><div class="big" style="color:${col(m.percent)}">${m.percent.toFixed(1)}<small>%</small></div>
       <div class="sub">${bytes(m.used)} / ${bytes(m.total)}</div></div>
       <div class="meter"><i style="width:${m.percent}%;background:${col(m.percent)}"></i></div>
@@ -779,6 +779,7 @@ async function viewAdmin() {
       <div class="toolbar" style="margin:12px 0 0"><button data-a="rescan">${icon('refresh')} Rescan media library</button></div>`, {cls: 'c4', tag: 'A1'})}
     ${panel('Users', '<div id="a-users"></div>', {cls: 'c8', tag: 'A2', flush: true})}
     ${panel('Shares', '<div id="a-shares"></div>', {cls: 'c12', tag: 'A3', flush: true, right: 'folders exposed over the web'})}
+    ${panel('Display panels', '<div id="a-panels"></div>', {cls: 'c12', tag: 'A5', flush: true, right: 'always-on stats screens, e.g. a tablet next to the server'})}
     ${panel('Monitored services', `<div class="form" style="max-width:none"><label>systemd units, comma separated<input type="text" id="a-svcs" value="${esc(cfg.services.join(', '))}" placeholder="ssh, smbd, docker, nginx"></label>
       <div><button class="primary" data-a="save">Save shares &amp; services</button></div></div>`, {cls: 'c12', tag: 'A4'})}
   </div>`;
@@ -834,6 +835,44 @@ async function viewAdmin() {
     const rm = e.target.closest('[data-rm]'); if (rm && confirm('Remove this share? Files on disk are not deleted.')) { shares.splice(+rm.dataset.rm, 1); drawShares(); }
   };
   drawShares();
+
+  const panelUrl = location.origin + '/panel';
+  const drawPanels = d => {
+    $('#a-panels').innerHTML = `<div style="padding:12px 14px;border-bottom:1px solid var(--line)" class="sub">
+       On the tablet, open <code>${esc(panelUrl)}</code>. It shows a 6-digit code: approve it below. A paired screen can only show stats.</div>
+     ${d.pending.length ? `<table class="tbl"><tr><th>waiting to pair</th><th>from</th><th>name this screen</th><th></th></tr>${d.pending.map(p => `<tr>
+       <td class="mono" style="font-size:18px;letter-spacing:.12em;color:var(--accent)">${esc(p.code.slice(0, 3))} ${esc(p.code.slice(3))}</td>
+       <td class="sub">${esc(p.ip)}<br>${esc(p.agent.slice(0, 60))}</td>
+       <td><input type="text" data-pn="${esc(p.code)}" placeholder="e.g. Tablet on the server" style="width:100%"></td>
+       <td style="text-align:right"><button class="primary" data-approve="${esc(p.code)}">Approve</button></td></tr>`).join('')}</table>` : ''}
+     <table class="tbl"><tr><th>paired screens</th><th>paired from</th><th>since</th><th></th></tr>
+     ${d.panels.map(p => `<tr><td>${esc(p.name)}</td><td class="sub">${esc(p.ip)}</td><td class="sub">${when(p.created)}</td>
+       <td style="text-align:right"><button class="danger" data-unpair="${esc(p.id)}">${icon('trash')} Unpair</button></td></tr>`).join('') ||
+       '<tr><td colspan="4" class="sub">No screens paired yet.</td></tr>'}</table>`;
+  };
+  $('#a-panels').onclick = async e => {
+    const ap = e.target.closest('[data-approve]'), un = e.target.closest('[data-unpair]');
+    try {
+      if (ap) {
+        const name = ($(`[data-pn="${ap.dataset.approve}"]`)?.value || '').trim();
+        drawPanels(await api('api/admin/panels', {method: 'POST', body: {action: 'approve', code: ap.dataset.approve, name}}));
+        toast('screen paired');
+      }
+      if (un && confirm('Unpair this screen? It will ask for a new code.')) {
+        drawPanels(await api('api/admin/panels', {method: 'POST', body: {action: 'delete', id: un.dataset.unpair}}));
+        toast('screen unpaired');
+      }
+    } catch (err) { fail(err); }
+  };
+  let panelTimer;
+  const refreshPanels = async () => {
+    // keep polling for new codes, but don't wipe a name being typed
+    if (!document.activeElement?.matches?.('[data-pn]')) { try { drawPanels(await api('api/admin/panels')); } catch (e) {} }
+    panelTimer = setTimeout(refreshPanels, 3000);
+  };
+  refreshPanels();
+  cleanup = () => clearTimeout(panelTimer);
+
   view().querySelector('.grid').addEventListener('click', async e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'rescan') { try { await api('api/media/rescan', {method: 'POST', body: {}}); toast('library rescan started'); } catch (err) { fail(err); } }

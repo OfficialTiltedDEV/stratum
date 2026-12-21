@@ -16,6 +16,9 @@ SKIP_FS = {
 }
 
 
+RAPL = "/sys/class/powercap/intel-rapl:0"
+
+
 def read(path, default=""):
     try:
         with open(path) as f:
@@ -34,9 +37,19 @@ class Sampler:
         self.cpu_percent = 0.0
         self.per_core = []
         self.net_rates = {}
-        self.hist = {"cpu": [], "mem": [], "rx": [], "tx": []}
+        self.hist = {"cpu": [], "mem": [], "rx": [], "tx": [], "power": []}
+        self.power_w = None
+        self._rapl_max = int(read(RAPL + "/max_energy_range_uj", "0").strip() or 0)
+        e = self._energy()
+        self._prev_energy = (e, time.monotonic()) if e is not None else None
         self._prev_cpu = self._cpu_times()
         self._prev_net = (time.monotonic(), self._net_counters())
+
+    @staticmethod
+    def _energy():
+        """CPU package energy counter in microjoules (Intel/AMD RAPL), or None if unreadable."""
+        v = read(RAPL + "/energy_uj").strip()
+        return int(v) if v.isdigit() else None
 
     @staticmethod
     def _cpu_times():
@@ -80,14 +93,27 @@ class Sampler:
             rates[k] = (max(rx - prx, 0) / elapsed, max(tx - ptx, 0) / elapsed)
         self._prev_net = (now, net)
 
+        power = None
+        e = self._energy()
+        if e is not None and self._prev_energy:
+            de = e - self._prev_energy[0]
+            if de < 0 and self._rapl_max:
+                de += self._rapl_max  # counter wrapped around
+            dt = now - self._prev_energy[1]
+            if de >= 0 and dt > 0:
+                power = round(de / 1e6 / dt, 1)
+        self._prev_energy = (e, now) if e is not None else None
+
         mem = memory()
         with self.lock:
             self.cpu_percent = usage.get("cpu", 0.0)
             self.per_core = [usage[k] for k in sorted(usage, key=lambda s: (len(s), s)) if k != "cpu"]
             self.net_rates = rates
+            self.power_w = power
             for key, val in (("cpu", self.cpu_percent), ("mem", mem["percent"]),
                              ("rx", sum(r[0] for r in rates.values())),
-                             ("tx", sum(r[1] for r in rates.values()))):
+                             ("tx", sum(r[1] for r in rates.values())),
+                             ("power", power or 0)):
                 h = self.hist[key]
                 h.append(round(val, 1))
                 del h[:-self.history]
@@ -106,6 +132,7 @@ class Sampler:
                 "cpu_percent": self.cpu_percent,
                 "per_core": list(self.per_core),
                 "net_rates": dict(self.net_rates),
+                "power_w": self.power_w,
                 "history": {k: list(v) for k, v in self.hist.items()},
             }
 
@@ -280,7 +307,7 @@ def collect(sampler, units, shares):
             "uptime_seconds": int(up), "ips": local_ips(),
         },
         "cpu": {"percent": s["cpu_percent"], "per_core": s["per_core"],
-                "load": [float(x) for x in load]},
+                "load": [float(x) for x in load], "power_w": s["power_w"]},
         "memory": memory(),
         "disks": disks(),
         "raid": raid(),

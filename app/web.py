@@ -17,6 +17,8 @@ from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 STATIC = {"app.js": "application/javascript; charset=utf-8",
+          "panel.js": "application/javascript; charset=utf-8",
+          "panel.css": "text/css; charset=utf-8",
           "app.css": "text/css; charset=utf-8",
           "icon.svg": "image/svg+xml"}
 INLINE_OK = ("image/", "video/", "audio/", "text/plain", "application/pdf")
@@ -73,6 +75,11 @@ ROUTES = {
     ("GET", "/api/admin/users"): ("admin_users", "admin"),
     ("POST", "/api/admin/users"): ("admin_users_change", "admin"),
     ("GET", "/api/admin/config"): ("admin_config", "admin"),
+    ("GET", "/api/panel"): ("panel_stats", "public"),
+    ("POST", "/api/panel/pair"): ("panel_pair", "public"),
+    ("GET", "/api/panel/pair-status"): ("panel_pair_status", "public"),
+    ("GET", "/api/admin/panels"): ("admin_panels", "admin"),
+    ("POST", "/api/admin/panels"): ("admin_panels_change", "admin"),
     ("POST", "/api/admin/config"): ("admin_config_save", "admin"),
 }
 
@@ -113,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             self.user = store.session_user(self._cookie())
             if method in ("GET", "HEAD") and path in ("/", "/index.html"):
                 return self._send_static("index.html", "text/html; charset=utf-8")
+            if method in ("GET", "HEAD") and path in ("/panel", "/panel/"):
+                return self._send_static("panel.html", "text/html; charset=utf-8")
             if method in ("GET", "HEAD") and path.startswith("/static/"):
                 name = path[len("/static/"):]
                 if name in STATIC:
@@ -224,8 +233,7 @@ class Handler(BaseHTTPRequestHandler):
         return share, files.resolve(share["path"], self._arg("path", ""))
 
     def _send_static(self, name, ctype):
-        with open(os.path.join(STATIC_DIR, "index.html" if name == "index.html" else name),
-                  "rb") as f:
+        with open(os.path.join(STATIC_DIR, name), "rb") as f:
             data = f.read()
         self._start(200, ctype, len(data),
                     {"Content-Security-Policy": CSP_APP, "Cache-Control": "no-cache"})
@@ -623,6 +631,42 @@ class Handler(BaseHTTPRequestHandler):
         self.app.store.set_config(b.get("shares") or [], b.get("services") or [])
         self.app.library.rescan()
         self.admin_config()
+
+
+    # ---------------------------------------------------- display panel
+
+    def panel_stats(self):
+        store = self.app.store
+        if not self.user and not store.panel_check(self.headers.get("X-Stratum-Panel", "")):
+            raise HttpError(401, "This display is not paired")
+        data = stats.collect(self.app.sampler, store.services(), store.all_shares())
+        data["library"] = self.app.library.counts()
+        data["version"] = VERSION
+        self._json(data)
+
+    def panel_pair(self):
+        self._body_json()
+        code, secret = self.app.store.panel_pair_start(self.client_address[0],
+                                                       self.headers.get("User-Agent", ""))
+        self._json({"code": code, "secret": secret, "expires_in": 600})
+
+    def panel_pair_status(self):
+        status, token = self.app.store.panel_pair_status(self._arg("secret"))
+        self._json({"status": status, "token": token})
+
+    def admin_panels(self):
+        store = self.app.store
+        self._json({"panels": store.list_panels(), "pending": store.panel_pending()})
+
+    def admin_panels_change(self):
+        b = self._body_json()
+        if b.get("action") == "approve":
+            self.app.store.panel_approve(b.get("code", ""), b.get("name", ""))
+        elif b.get("action") == "delete":
+            self.app.store.delete_panel(str(b.get("id", "")))
+        else:
+            raise HttpError(400, "Unknown action")
+        self.admin_panels()
 
 
 def serve(app, host, port):

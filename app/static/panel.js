@@ -1,0 +1,258 @@
+'use strict';
+/* Stratum display panel: an always-on stats screen for a tablet next to the server. */
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+function bytes(n) {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; let i = 0; n = +n || 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return [i ? n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) : String(n), u[i]];
+}
+const B = n => bytes(n).join(' ');
+const R = n => { const [v, u] = bytes(n); return `${v}<small>${u}/s</small>`; };
+function uptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + m + 'm';
+}
+const lvl = p => p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok';
+const col = (p, base = 'var(--accent)') => p >= 90 ? 'var(--bad)' : p >= 75 ? 'var(--warn)' : base;
+const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
+const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+
+const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
+let token = localStorage.getItem(TOKEN_KEY) || '';
+let prefs = Object.assign({dim: true}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
+const savePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+let mode = '', lastOk = 0, lastData = null, timer = null;
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 3000);
+}
+
+// ------------------------------------------------------------------ pairing
+async function pair() {
+  mode = 'pair';
+  clearTimeout(timer);
+  let code, secret;
+  try {
+    const r = await fetch('api/panel/pair', {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: '{}'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'pairing failed');
+    ({code, secret} = d);
+  } catch (e) {
+    $('#root').innerHTML = `<div class="pair"><div class="brand">${MARK}STRATUM</div><h1>Can't reach the server</h1><p>${esc(e.message)}</p><p class="small">retrying…</p></div>`;
+    timer = setTimeout(pair, 8000);
+    return;
+  }
+  $('#root').innerHTML = `<div class="pair"><div class="brand">${MARK}STRATUM DISPLAY</div>
+    <h1>Pair this screen</h1><div class="code">${code.slice(0, 3)} ${code.slice(3)}</div>
+    <p>On another device, open Stratum and go to <b>Administration → Display panels</b>. Approve the code above.</p>
+    <p class="small">This screen will only be able to show stats. The code expires in 10 minutes.</p></div>`;
+  const started = Date.now();
+  const check = async () => {
+    if (mode !== 'pair') return;
+    try {
+      const d = await (await fetch('api/panel/pair-status?secret=' + encodeURIComponent(secret), {cache: 'no-store'})).json();
+      if (d.status === 'approved' && d.token) { token = d.token; localStorage.setItem(TOKEN_KEY, token); toast('Paired'); return start(); }
+      if (d.status === 'expired' || Date.now() - started > 600000) return pair();
+    } catch (e) {}
+    timer = setTimeout(check, 2000);
+  };
+  timer = setTimeout(check, 2000);
+}
+
+// ---------------------------------------------------------------- dashboard
+function skeleton() {
+  mode = 'dash';
+  $('#root').innerHTML = `<div class="dash" id="dash">
+   <header class="top">
+    <div class="brand">${MARK}STRATUM</div>
+    <div class="host"><span class="led" id="led"></span><span id="host">—</span><span class="state" id="state">ONLINE</span></div>
+    <div class="meta" id="meta"></div>
+    <div class="grow"></div>
+    <div class="clock"><div class="t" id="time">--:--</div><div class="d" id="date"></div></div>
+    <button class="gear" id="gear" aria-label="Settings">${GEAR}</button>
+   </header>
+   <main class="grid">
+    <section class="tile t-cpu"><h2>Processor<span class="r" id="cpu-model"></span></h2>
+     <div class="gauge"><div class="ring">${ring('cpu')}<div class="c"><b id="cpu-v">–</b><span>CPU</span></div></div>
+      <div class="facts"><div class="fact"><div class="k">load 1 · 5 · 15m</div><div class="v" id="load">–</div></div>
+       <div class="fact"><div class="k">temperature</div><div class="v" id="temp">–</div></div>
+       <div class="fact" id="pwr-f"><div class="k">power</div><div class="v" id="pwr">–</div></div></div></div>
+     <div class="cores" id="cores"></div></section>
+    <section class="tile t-mem"><h2>Memory<span class="r" id="mem-total"></span></h2>
+     <div class="gauge"><div class="ring">${ring('mem')}<div class="c"><b id="mem-v">–</b><span>RAM</span></div></div>
+      <div class="facts"><div class="fact"><div class="k">used</div><div class="v" id="mem-used">–</div></div>
+       <div class="fact"><div class="k">available</div><div class="v" id="mem-free">–</div></div>
+       <div class="fact"><div class="k">swap</div><div class="v" id="swap">–</div></div></div></div></section>
+    <section class="tile t-net"><h2>Network<span class="r" id="ifaces"></span></h2>
+     <div class="rates"><div class="rate down"><div class="k">↓ DOWNLOAD</div><div class="v" id="rx">–</div></div>
+      <div class="rate up"><div class="k">UPLOAD ↑</div><div class="v" id="tx">–</div></div></div>
+     <div class="chart" id="net-chart"></div></section>
+    <section class="tile t-sto"><h2>Storage<span class="r" id="sto-sum"></span></h2><div class="vols" id="vols"></div></section>
+    <section class="tile t-sys"><h2>System</h2>
+     <div class="status"><div><div class="sub-h">services</div><div class="list" id="svcs"></div></div>
+      <div><div class="sub-h">sensors</div><div class="list" id="temps"></div></div></div>
+     <div class="lib"><div><b id="lib-v">–</b><span>videos</span></div><div><b id="lib-a">–</b><span>tracks</span></div><div><b id="lib-i">–</b><span>photos</span></div></div></section>
+   </main>
+   <footer class="foot"><span id="foot-l"></span><span id="foot-r"></span></footer></div>`;
+  $('#gear').onclick = menu;
+}
+function ring(id) {
+  return `<svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="52" stroke-width="10"/>
+    <circle class="val" id="${id}-ring" cx="60" cy="60" r="52" stroke-width="10" stroke-dasharray="326.7" stroke-dashoffset="326.7"/></svg>`;
+}
+function setRing(id, p) {
+  const el = $('#' + id + '-ring'); if (!el) return;
+  el.style.strokeDashoffset = 326.7 * (1 - Math.min(Math.max(p, 0), 100) / 100);
+  el.style.stroke = col(p);
+}
+function chart(series, max, n = 60) {
+  const m = max || Math.max(1, ...series.flatMap(s => s.data));
+  let out = '';
+  series.forEach(s => {
+    const d = s.data.slice(-n); if (!d.length) return;
+    const x = i => ((n - d.length + i) / (n - 1) * 100).toFixed(2), y = v => (40 - Math.min(v / m, 1) * 37).toFixed(2);
+    const pts = d.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+    out += `<polygon points="${x(0)},40 ${pts} 100,40" fill="${s.color}" fill-opacity=".14"/>
+            <polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+  });
+  return `<svg viewBox="0 0 100 40" preserveAspectRatio="none">${out}</svg>`;
+}
+function cpuTemp(temps) {
+  const t = temps.find(x => /package|x86_pkg|tctl|tdie|cpu/i.test(x.label)) || temps[0];
+  return t ? t.celsius : null;
+}
+
+function render(s) {
+  const h = s.host, m = s.memory;
+  $('#host').textContent = h.hostname;
+  $('#meta').innerHTML = `<b>${esc(h.os)}</b><br>up ${uptime(h.uptime_seconds)} · ${esc(h.ips.join(' ') || '')}`;
+  $('#cpu-model').textContent = `${h.cores} cores`;
+  setRing('cpu', s.cpu.percent);
+  $('#cpu-v').innerHTML = `${Math.round(s.cpu.percent)}<small>%</small>`;
+  $('#load').innerHTML = `${s.cpu.load[0].toFixed(2)}<small> ${s.cpu.load[1].toFixed(2)} ${s.cpu.load[2].toFixed(2)}</small>`;
+  const t = cpuTemp(s.temperatures);
+  $('#temp').innerHTML = t == null ? '<small>no sensor</small>' : `<span style="color:${t >= 80 ? 'var(--bad)' : t >= 65 ? 'var(--warn)' : 'inherit'}">${t.toFixed(0)}<small>°C</small></span>`;
+  $('#pwr-f').style.display = s.cpu.power_w == null ? 'none' : '';
+  if (s.cpu.power_w != null) $('#pwr').innerHTML = `${s.cpu.power_w.toFixed(1)}<small> W</small>`;
+  $('#cores').innerHTML = s.cpu.per_core.map(p => `<i><b style="height:${Math.max(p, 2)}%;background:${col(p)}"></b></i>`).join('');
+
+  setRing('mem', m.percent);
+  $('#mem-v').innerHTML = `${Math.round(m.percent)}<small>%</small>`;
+  $('#mem-total').textContent = B(m.total);
+  $('#mem-used').textContent = B(m.used);
+  $('#mem-free').textContent = B(m.available);
+  $('#swap').innerHTML = m.swap_total ? `${B(m.swap_used)} <small>/ ${B(m.swap_total)}</small>` : '<small>off</small>';
+
+  const rx = s.network.reduce((a, n) => a + n.rx_rate, 0), tx = s.network.reduce((a, n) => a + n.tx_rate, 0);
+  $('#rx').innerHTML = R(rx); $('#tx').innerHTML = R(tx);
+  $('#ifaces').textContent = s.network.map(n => n.iface).join(' · ');
+  const peak = Math.max(1, ...s.history.rx, ...s.history.tx);
+  $('#net-chart').innerHTML = chart([{data: s.history.rx, color: 'var(--accent)'}, {data: s.history.tx, color: 'var(--warn)'}], peak) +
+    `<span class="peak">peak ${B(peak)}/s</span>`;
+
+  // storage: shares first (what you use), then physical disks not already covered
+  const vols = s.shares.filter(x => !x.missing).map(x => ({n: x.name, sub: 'share', ...x}));
+  const seen = new Set(vols.map(v => v.total + ':' + v.used));
+  s.disks.forEach(d => { if (!seen.has(d.total + ':' + d.used)) vols.push({n: d.mount, sub: d.device.replace('/dev/', ''), ...d}); });
+  $('#sto-sum').textContent = `${s.disks.length} volume(s)`;
+  $('#vols').innerHTML = vols.slice(0, 5).map(v => `<div class="vol"><div class="row"><span class="n">${esc(v.n)}<small>${esc(v.sub)}</small></span>
+     <span class="p" style="color:${col(v.percent, 'var(--text)')}">${Math.round(v.percent)}%</span></div>
+     <div class="bar"><b style="width:${v.percent}%;background:${col(v.percent)}"></b></div>
+     <div class="s">${B(v.free)} free of ${B(v.total)}</div></div>`).join('') || '<div class="none">no volumes</div>';
+
+  $('#svcs').innerHTML = s.services.length ? s.services.map(v => `<div class="it"><span class="led ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"></span>
+     <span>${esc(v.name)}</span><b style="color:${v.state === 'active' ? 'var(--ok)' : v.state === 'failed' ? 'var(--bad)' : 'var(--faint)'}">${esc(v.state)}</b></div>`).join('')
+    : '<div class="none">none monitored</div>';
+  const raid = s.raid.map(r => `<div class="it"><span class="led ${r.degraded ? 'bad' : ''}"></span><span>${esc(r.name)} ${esc(r.level)}</span><b>${r.degraded ? 'DEGRADED' : 'ok'}</b></div>`).join('');
+  $('#temps').innerHTML = raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
+     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid ? '' : '<div class="none">no sensors</div>'));
+  const lib = s.library || {};
+  $('#lib-v').textContent = lib.video ?? '–'; $('#lib-a').textContent = lib.audio ?? '–'; $('#lib-i').textContent = lib.image ?? '–';
+  $('#foot-l').textContent = `${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`;
+  $('#foot-r').textContent = `stratum v${s.version} · updated ${new Date().toLocaleTimeString([], {hour12: false})}`;
+}
+
+function setOnline(ok) {
+  const dash = $('#dash'); if (!dash) return;
+  dash.classList.toggle('offline', !ok);
+  $('#led').className = 'led' + (ok ? '' : ' bad');
+  $('#state').className = 'state' + (ok ? '' : ' bad');
+  $('#state').textContent = ok ? 'ONLINE' : `OFFLINE · last seen ${lastOk ? new Date(lastOk).toLocaleTimeString([], {hour12: false}) : 'never'}`;
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if (mode !== 'dash') return;
+  try {
+    const r = await fetch('api/panel', {headers: {'X-Stratum-Panel': token}, cache: 'no-store'});
+    if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); token = ''; return pair(); }
+    if (!r.ok) throw new Error(r.status);
+    lastData = await r.json(); lastOk = Date.now();
+    render(lastData); setOnline(true);
+    timer = setTimeout(poll, 2000);
+  } catch (e) {
+    setOnline(false);
+    timer = setTimeout(poll, 5000);
+  }
+}
+function start() { skeleton(); poll(); }
+
+// ------------------------------------------------- clock, dimming, burn-in, wake lock
+function tick() {
+  const d = new Date();
+  if ($('#time')) {
+    $('#time').textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    $('#date').textContent = d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
+  }
+  const night = d.getHours() >= 23 || d.getHours() < 7;
+  $('#dim').style.opacity = prefs.dim && night ? '.6' : '0';
+}
+setInterval(tick, 1000);
+// move everything a few pixels every 3 minutes so nothing sits in one spot for days
+setInterval(() => {
+  const x = Math.round(Math.random() * 8 - 4), y = Math.round(Math.random() * 8 - 4);
+  $('#root').style.transform = `translate(${x}px,${y}px)`;
+}, 180000);
+
+let wake = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator)) return false;
+  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); return true; }
+  catch (e) { return false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { keepAwake(); if (mode === 'dash') poll(); } });
+document.addEventListener('click', () => { if (!wake) keepAwake(); }, {once: true});
+
+function menu() {
+  const box = document.createElement('div');
+  box.className = 'menu';
+  const fsOK = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+  const awake = !!wake, canWake = 'wakeLock' in navigator;
+  box.innerHTML = `<div class="box"><h3>Display settings</h3>
+    ${fsOK ? `<button data-a="fs">Full screen <span>⤢</span></button>` : ''}
+    <button data-a="dim">Dim at night (23–07) <span>${prefs.dim ? 'ON' : 'OFF'}</span></button>
+    <button data-a="wake">Keep screen on <span>${awake ? 'ON' : canWake ? 'tap to enable' : 'not available'}</span></button>
+    ${canWake ? '' : `<div class="note">This browser can't keep the screen on for a plain http address. On the tablet, set
+      <b>Settings → Display → Screen timeout</b> to the longest value, or on Android turn on
+      <b>Developer options → Stay awake</b> (while charging).</div>`}
+    <button data-a="unpair" class="danger">Unpair this screen</button>
+    <button data-a="close" class="primary">Close</button></div>`;
+  box.onclick = async e => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (e.target === box || a === 'close') return box.remove();
+    if (a === 'fs') { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); box.remove(); }
+    if (a === 'dim') { prefs.dim = !prefs.dim; savePrefs(); tick(); box.remove(); menu(); }
+    if (a === 'wake') { toast(await keepAwake() ? 'Screen will stay on' : 'Not available in this browser'); box.remove(); }
+    if (a === 'unpair' && confirm('Unpair this screen? You will need to approve a new code to use it again.')) {
+      localStorage.removeItem(TOKEN_KEY); token = ''; box.remove(); pair();
+    }
+  };
+  document.body.appendChild(box);
+}
+
+tick();
+start();

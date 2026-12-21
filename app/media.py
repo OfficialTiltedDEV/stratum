@@ -105,6 +105,13 @@ class Library:
                 found.append(item)
         return found
 
+    def counts(self):
+        with self.lock:
+            out = {"video": 0, "audio": 0, "image": 0}
+            for i in self.items:
+                out[i["kind"]] += 1
+            return out
+
     def get(self, kind_, shares):
         allowed = {s["name"] for s in shares}
         with self.lock:

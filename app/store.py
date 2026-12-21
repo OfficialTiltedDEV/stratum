@@ -85,6 +85,7 @@ class Store:
         self.progress = JsonFile(os.path.join(self.dir, "progress.json"), dict)
         self.sessions = {}      # sha256(token) -> {"user", "expires"}
         self.failures = {}      # ip -> [timestamps]
+        self.pairings = {}      # secret -> pending display-panel pairing
         if not os.path.exists(self.config.path):
             self.config.save()
 
@@ -287,3 +288,80 @@ class Store:
 
     def get_progress(self, user):
         return list(self.progress.data.get(user, {}).values())
+
+    # --------------------------------------------------------- display panels
+    #
+    # A tablet opens /panel, which asks for a pairing. The tablet shows a 6-digit code; an admin
+    # approves it in Administration. The tablet then gets a token that can only read stats.
+
+    def _panels(self):
+        return self.config.data.setdefault("panels", [])
+
+    def panel_pair_start(self, ip, agent=""):
+        now = time.time()
+        with self.lock:
+            self.pairings = {k: p for k, p in self.pairings.items() if p["expires"] > now}
+            if (len(self.pairings) >= 20
+                    or sum(1 for p in self.pairings.values() if p["ip"] == ip) >= 3):
+                raise StoreError("Too many pairing requests. Wait a few minutes and try again.")
+            codes = {p["code"] for p in self.pairings.values()}
+            code = f"{secrets.randbelow(10 ** 6):06d}"
+            while code in codes:
+                code = f"{secrets.randbelow(10 ** 6):06d}"
+            secret = secrets.token_urlsafe(24)
+            self.pairings[secret] = {"code": code, "ip": ip, "agent": agent[:120],
+                                     "expires": now + 600, "token": None}
+            return code, secret
+
+    def panel_pair_status(self, secret):
+        """Returns ("pending"|"expired"|"approved", token-or-None)."""
+        with self.lock:
+            p = self.pairings.get(secret or "")
+            if not p or p["expires"] < time.time():
+                self.pairings.pop(secret or "", None)
+                return "expired", None
+            if p["token"]:
+                del self.pairings[secret]
+                return "approved", p["token"]
+            return "pending", None
+
+    def panel_pending(self):
+        now = time.time()
+        with self.lock:
+            return [{"code": p["code"], "ip": p["ip"], "agent": p["agent"],
+                     "expires_in": int(p["expires"] - now)}
+                    for p in self.pairings.values() if p["expires"] > now and not p["token"]]
+
+    def panel_approve(self, code, name):
+        name = (name or "").strip()[:40] or "Display panel"
+        now = time.time()
+        with self.lock:
+            for p in self.pairings.values():
+                if p["code"] == str(code).strip() and p["expires"] > now and not p["token"]:
+                    token = secrets.token_urlsafe(32)
+                    self._panels().append({"id": secrets.token_hex(6), "name": name,
+                                           "hash": self._key(token), "created": int(now),
+                                           "ip": p["ip"]})
+                    self.config.save()
+                    p["token"] = token
+                    p["expires"] = now + 120  # time for the tablet to collect it
+                    return
+        raise StoreError("No tablet is waiting with that code. Codes expire after 10 minutes.")
+
+    def panel_check(self, token):
+        if not token:
+            return False
+        h = self._key(token)
+        return any(hmac.compare_digest(h, p["hash"]) for p in self._panels())
+
+    def list_panels(self):
+        return [{k: p[k] for k in ("id", "name", "created", "ip")} for p in self._panels()]
+
+    def delete_panel(self, panel_id):
+        with self.lock:
+            panels = self._panels()
+            keep = [p for p in panels if p["id"] != panel_id]
+            if len(keep) == len(panels):
+                raise StoreError("No such panel.")
+            self.config.data["panels"] = keep
+            self.config.save()
