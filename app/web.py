@@ -30,7 +30,13 @@ STATIC = {"app.js": "application/javascript; charset=utf-8",
           "vendor/xterm.css": "text/css; charset=utf-8",
           "vendor/addon-fit.js": "application/javascript; charset=utf-8",
           "app.css": "text/css; charset=utf-8",
-          "icon.svg": "image/svg+xml"}
+          "icon.svg": "image/svg+xml",
+          "theme.js": "application/javascript; charset=utf-8",
+          "themes.css": "text/css; charset=utf-8",
+          "vendor/fonts/LICENSE.txt": "text/plain; charset=utf-8"}
+for _f in os.listdir(os.path.join(STATIC_DIR, "vendor", "fonts")) if os.path.isdir(os.path.join(STATIC_DIR, "vendor", "fonts")) else []:
+    if _f.endswith(".woff2"):
+        STATIC["vendor/fonts/" + _f] = "font/woff2"
 INLINE_OK = ("image/", "video/", "audio/", "text/plain", "application/pdf")
 COOKIE = "stratum_session"
 CSP_APP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "

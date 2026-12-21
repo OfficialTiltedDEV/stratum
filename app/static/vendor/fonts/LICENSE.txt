@@ -1,0 +1,13 @@
+Fonts bundled for Stratum's themes (Latin subset, WOFF2), all from Google Fonts and all licensed
+under the SIL Open Font License, Version 1.1 (https://openfontlicense.org):
+
+  IBM Plex Mono      Copyright IBM Corp.
+  JetBrains Mono     Copyright The JetBrains Mono Project Authors
+  Orbitron           Copyright The Orbitron Project Authors (Matt McInerney)
+  Rajdhani           Copyright Indian Type Foundry
+  Share Tech Mono    Copyright Carrois Type Design
+  Silkscreen         Copyright The Silkscreen Project Authors (Jason Kottke)
+  Space Grotesk      Copyright The Space Grotesk Project Authors (Florian Karsten)
+  VT323              Copyright The VT323 Project Authors (Peter Hull)
+
+The fonts may be used, bundled and redistributed freely; they may not be sold on their own.

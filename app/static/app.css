@@ -360,3 +360,12 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .toolbar select,.toolbar input{max-width:100%;min-width:0;text-overflow:ellipsis}
 @media (max-width:700px){.toolbar select{max-width:60vw}}
 @media (max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
+
+/* theme picker */
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.theme-card{display:grid;align-content:start;gap:6px;text-align:left;padding:12px;border:1px solid var(--line2);border-radius:var(--r);background:var(--panel2);color:var(--text);cursor:pointer;font:inherit;text-transform:none;letter-spacing:0;height:auto}
+.theme-card:hover{border-color:var(--accent)}
+.theme-card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.theme-card b{font-size:14px}
+.theme-sw{display:flex;height:26px;border-radius:4px;overflow:hidden;border:1px solid rgba(127,127,127,.35)}
+.theme-sw i{flex:1}

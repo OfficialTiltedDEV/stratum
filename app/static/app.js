@@ -1551,12 +1551,24 @@ function viewTerminal() {
 // ---------------------------------------------------------------- account
 function viewAccount() {
   view().innerHTML = pageHead('control / account', esc(ME.user.name), `${ME.user.admin ? 'administrator' : 'user'}${ME.user.readonly ? ' · read-only' : ''}`) +
-    `<div class="grid">${panel('Change password', `<form class="form" id="pw">
+    `<div class="grid">${panel('Theme', `<div class="theme-grid" id="themes">${(window.StratumThemes ? StratumThemes.list : []).map(t => `
+        <button type="button" class="theme-card${StratumThemes.get() === t.id ? ' on' : ''}" data-theme-id="${t.id}" aria-pressed="${StratumThemes.get() === t.id}">
+          <span class="theme-sw">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>
+          <b>${esc(t.name)}</b><span class="sub">${esc(t.about)}</span></button>`).join('')}</div>
+      <div class="sub" style="margin-top:10px">The theme is saved on this device only, so your phone, computer and tablet can each have their own.
+        On the tablet, pick it in the tablet's menu (gear).</div>`, {cls: 'c12', tag: 'K0'})}
+      ${panel('Change password', `<form class="form" id="pw">
       <label>Current password<input type="password" name="old" required autocomplete="current-password"></label>
       <label>New password<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
       <label>Repeat new password<input type="password" name="new2" required minlength="8" autocomplete="new-password"></label>
       <div><button class="primary" type="submit">Update password</button></div>
       <div class="sub">Changing your password signs out your other devices.</div></form>`, {cls: 'c6', tag: 'K1'})}</div>`;
+  $('#themes').onclick = e => {
+    const b = e.target.closest('[data-theme-id]'); if (!b || !window.StratumThemes) return;
+    StratumThemes.set(b.dataset.themeId);
+    $('#themes').querySelectorAll('.theme-card').forEach(c => { c.classList.toggle('on', c === b); c.setAttribute('aria-pressed', c === b); });
+    toast('theme: ' + b.querySelector('b').textContent);
+  };
   $('#pw').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target);
     if (f.get('new') !== f.get('new2')) return toast('the new passwords do not match', true);
