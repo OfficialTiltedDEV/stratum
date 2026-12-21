@@ -140,3 +140,15 @@ body{background-image:radial-gradient(ellipse at 50% -20%,rgba(91,140,255,.07),t
 .menu .note{font-size:calc(var(--u)*1.2);color:var(--dim);line-height:1.5}
 .toast{position:fixed;left:50%;bottom:calc(var(--u)*3);transform:translateX(-50%);background:var(--panel2);border:1px solid var(--accent);
  padding:calc(var(--u)*1) calc(var(--u)*2);border-radius:calc(var(--u)*.7);font-size:calc(var(--u)*1.3);z-index:6}
+
+/* terminal overlay */
+.menu input{font:inherit;font-size:calc(var(--u)*1.5);padding:calc(var(--u)*1);border-radius:calc(var(--u)*.6);border:1px solid var(--line2);
+ background:var(--bg);color:var(--text)}
+.term-overlay{background:rgba(0,0,0,.85)}
+.term-full{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding:calc(var(--u)*1.2);gap:calc(var(--u)*1)}
+.term-bar{display:flex;align-items:center;gap:calc(var(--u)*1.2);font-size:calc(var(--u)*1.5)}
+.term-bar span{font-family:var(--mono);color:var(--dim);font-size:.85em}
+.term-bar button{margin-left:auto;font:inherit;font-size:calc(var(--u)*1.3);padding:calc(var(--u)*.7) calc(var(--u)*1.6);border-radius:calc(var(--u)*.6);
+ border:1px solid var(--line2);background:var(--panel2);color:var(--text);cursor:pointer}
+.term-host{flex:1;min-height:0}
+.top .gear + .gear{margin-left:calc(var(--u)*-1)}

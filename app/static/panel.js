@@ -20,6 +20,7 @@ const col = (p, base = 'var(--accent)') => p >= 90 ? 'var(--bad)' : p >= 75 ? 'v
 const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
 const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 
+const TERM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>';
 const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let prefs = Object.assign({dim: true}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
@@ -73,6 +74,7 @@ function skeleton() {
     <div class="meta" id="meta"></div>
     <div class="grow"></div>
     <div class="clock"><div class="t" id="time">--:--</div><div class="d" id="date"></div></div>
+    <button class="gear" id="term-btn" aria-label="Terminal">${TERM_ICON}</button>
     <button class="gear" id="gear" aria-label="Settings">${GEAR}</button>
    </header>
    <main class="grid">
@@ -99,6 +101,7 @@ function skeleton() {
    </main>
    <footer class="foot"><span id="foot-l"></span><span id="foot-r"></span></footer></div>`;
   $('#gear').onclick = menu;
+  $('#term-btn').onclick = terminalOverlay;
 }
 function ring(id) {
   return `<svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="52" stroke-width="10"/>
@@ -252,6 +255,69 @@ function menu() {
     }
   };
   document.body.appendChild(box);
+}
+
+// ---------------------------------------------------------------- terminal
+// The pairing key only shows stats. The terminal needs a Stratum admin sign-in every time it is
+// opened on the tablet, and signs out again when it is closed.
+async function terminalOverlay() {
+  const box = document.createElement('div');
+  box.className = 'menu term-overlay';
+  document.body.appendChild(box);
+  let session = null, signedInHere = false;
+  const close = async () => {
+    if (session) session.close();
+    if (signedInHere) { try { await fetch('api/logout', {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: '{}'}); } catch (e) {} }
+    box.remove();
+  };
+  const api = async (url, body) => {
+    const r = await fetch(url, {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'failed');
+    return d;
+  };
+  const signIn = () => {
+    box.innerHTML = `<form class="box" id="t-login"><h3>Terminal</h3>
+      <div class="note">Sign in with a Stratum <b>admin</b> account. You'll be signed out again when you close the terminal.</div>
+      <input name="u" placeholder="Stratum username" autocomplete="username" autocapitalize="off" required>
+      <input name="p" type="password" placeholder="Password" autocomplete="current-password" required>
+      <div class="note" id="t-err" style="color:var(--bad)"></div>
+      <button class="primary" type="submit">Sign in</button><button type="button" data-x>Cancel</button></form>`;
+    box.querySelector('[data-x]').onclick = close;
+    box.querySelector('#t-login').onsubmit = async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      try {
+        const d = await api('api/login', {username: f.get('u'), password: f.get('p')});
+        signedInHere = true;
+        if (!d.user.admin) { $('#t-err').textContent = 'That account is not an admin.'; return; }
+        askUser();
+      } catch (err) { $('#t-err').textContent = err.message; }
+    };
+  };
+  const askUser = () => {
+    const last = localStorage.getItem('stratum.term.user') || '';
+    box.innerHTML = `<form class="box" id="t-user"><h3>Terminal</h3>
+      <div class="note">Connects to this server over SSH. Enter your <b>Linux</b> username; the terminal asks for its password.</div>
+      <input name="u" placeholder="Linux username" value="${esc(last)}" autocapitalize="off" spellcheck="false" required>
+      <button class="primary" type="submit">Connect</button><button type="button" data-x>Cancel</button></form>`;
+    box.querySelector('[data-x]').onclick = close;
+    box.querySelector('#t-user').onsubmit = async e => {
+      e.preventDefault();
+      const user = new FormData(e.target).get('u').trim().toLowerCase();
+      if (!/^[a-z_][a-z0-9_.-]{0,31}$/.test(user)) return toast('Not a valid Linux username');
+      localStorage.setItem('stratum.term.user', user);
+      box.innerHTML = `<div class="term-full"><div class="term-bar"><b>Terminal</b><span>${esc(user)}@server</span>
+        <button type="button" data-x>Close</button></div><div class="term-host"></div></div>`;
+      box.querySelector('[data-x]').onclick = close;
+      try { session = await StratumTerm.open(box.querySelector('.term-host'), {user}); }
+      catch (err) { toast(err.message); close(); }
+    };
+  };
+  try {
+    const me = await (await fetch('api/me', {cache: 'no-store'})).json();
+    if (me.user && me.user.admin) { if (!me.terminal) { toast('The terminal is turned off on this server'); return close(); } askUser(); }
+    else signIn();
+  } catch (e) { toast("Can't reach the server"); close(); }
 }
 
 tick();

@@ -11,7 +11,7 @@ import zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, files, media, stats
+from . import VERSION, files, media, stats, terminal
 from .files import PathError
 from .store import StoreError
 
@@ -19,6 +19,11 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 STATIC = {"app.js": "application/javascript; charset=utf-8",
           "panel.js": "application/javascript; charset=utf-8",
           "panel.css": "text/css; charset=utf-8",
+          "term.js": "application/javascript; charset=utf-8",
+          "term.css": "text/css; charset=utf-8",
+          "vendor/xterm.js": "application/javascript; charset=utf-8",
+          "vendor/xterm.css": "text/css; charset=utf-8",
+          "vendor/addon-fit.js": "application/javascript; charset=utf-8",
           "app.css": "text/css; charset=utf-8",
           "icon.svg": "image/svg+xml"}
 INLINE_OK = ("image/", "video/", "audio/", "text/plain", "application/pdf")
@@ -75,6 +80,7 @@ ROUTES = {
     ("GET", "/api/admin/users"): ("admin_users", "admin"),
     ("POST", "/api/admin/users"): ("admin_users_change", "admin"),
     ("GET", "/api/admin/config"): ("admin_config", "admin"),
+    ("GET", "/api/terminal"): ("terminal_session", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
     ("POST", "/api/panel/pair"): ("panel_pair", "public"),
     ("GET", "/api/panel/pair-status"): ("panel_pair_status", "public"),
@@ -302,7 +308,8 @@ class Handler(BaseHTTPRequestHandler):
         store = self.app.store
         if not self.user:
             return self._json({"user": None, "setup_needed": not store.has_users()})
-        self._json({"user": self.user, "version": VERSION, "ffmpeg": bool(media.FFMPEG)})
+        self._json({"user": self.user, "version": VERSION, "ffmpeg": bool(media.FFMPEG),
+                    "terminal": terminal.enabled() and bool(terminal.SSH)})
 
     def login(self):
         store = self.app.store
@@ -632,6 +639,42 @@ class Handler(BaseHTTPRequestHandler):
         self.app.library.rescan()
         self.admin_config()
 
+
+    # ---------------------------------------------------- terminal
+
+    def terminal_session(self):
+        """Upgrade to a WebSocket and attach it to an SSH login on this machine (admins only)."""
+        if not terminal.enabled():
+            raise HttpError(403, "The terminal is turned off on this server")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not self.headers.get("Sec-WebSocket-Key"):
+            raise HttpError(400, "WebSocket required")
+        # Browsers send Origin on WebSockets; refuse other websites trying to use your session.
+        origin = urllib.parse.urlsplit(self.headers.get("Origin", "")).netloc
+        if not origin or origin != self.headers.get("Host", ""):
+            raise HttpError(403, "Terminal requests from other websites are refused")
+        user = self._arg("user").strip()
+        if not terminal.USER_RE.match(user):
+            raise HttpError(400, "Invalid Linux username")
+        try:
+            cols = min(max(int(self._arg("cols", "80", False)), 10), 500)
+            rows = min(max(int(self._arg("rows", "24", False)), 3), 300)
+        except ValueError:
+            cols, rows = 80, 24
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", terminal.accept_key(self.headers["Sec-WebSocket-Key"]))
+        self.end_headers()
+        self.wfile.flush()
+        self.headers_sent = True
+        self.close_connection = True
+        print(f"terminal: Stratum admin '{self.user['name']}' from {self.client_address[0]} "
+              f"opened SSH as '{user}'", flush=True)
+        try:
+            terminal.run(terminal.WebSocket(self.rfile, self.connection), user, cols, rows,
+                         self.app.store.dir)
+        finally:
+            print(f"terminal: session for '{user}' closed", flush=True)
 
     # ---------------------------------------------------- display panel
 

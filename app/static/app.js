@@ -64,6 +64,7 @@ const SVG = {
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
+  terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
 };
 const MARK = '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
@@ -148,7 +149,7 @@ function shell() {
     <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}
     <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}
     <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
-    <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${link('account', 'key', 'Account')}
+    <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
     <div class="grow"></div>
     <div class="who"><div class="row"><span>USER</span><b>${esc(ME.user.name)}</b></div>
      <div class="row"><span>ROLE</span><b>${a ? 'admin' : 'user'}${ME.user.readonly ? ' · ro' : ''}</b></div>
@@ -191,7 +192,7 @@ function navigate() {
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
-    photos: viewPhotos, admin: viewAdmin, account: viewAccount};
+    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);
@@ -885,6 +886,35 @@ async function viewAdmin() {
       } catch (err) { fail(err); }
     }
   });
+}
+
+// ---------------------------------------------------------------- terminal
+function viewTerminal() {
+  if (!ME.user.admin || !ME.terminal) return viewDashboard();
+  const last = localStorage.getItem('stratum.term.user') || '';
+  view().innerHTML = pageHead('control / terminal', 'Terminal',
+    'A login shell on this server over SSH. You sign in with your Linux account, and <code>sudo</code> works as usual.') +
+    `<form class="toolbar" id="t-form"><input type="text" id="t-user" placeholder="Linux username" value="${esc(last)}" autocomplete="username"
+      autocapitalize="off" spellcheck="false" style="width:200px" required>
+      <button class="primary" type="submit">${icon('terminal')} Connect</button><button type="button" id="t-close" class="danger" style="display:none">Disconnect</button>
+      <span class="sub">Your Linux password is asked for inside the terminal. Sessions close after 30 minutes without typing.</span></form>
+    <div id="t-host" style="height:calc(100vh - 250px);min-height:320px"></div>`;
+  let session = null;
+  const stop = () => { if (session) { session.close(); session = null; } $('#t-close').style.display = 'none'; };
+  $('#t-form').onsubmit = async e => {
+    e.preventDefault();
+    const user = $('#t-user').value.trim().toLowerCase();
+    if (!/^[a-z_][a-z0-9_.-]{0,31}$/.test(user)) return toast('That is not a valid Linux username', true);
+    localStorage.setItem('stratum.term.user', user);
+    stop();
+    try {
+      const mine = session = await StratumTerm.open($('#t-host'), {user, onClose: () => { const b = $('#t-close'); if (b && session === mine) b.style.display = 'none'; }});
+      $('#t-close').style.display = '';
+    } catch (err) { fail(err); }
+  };
+  $('#t-close').onclick = stop;
+  cleanup = stop;
+  if (last) $('#t-user').focus();
 }
 
 // ---------------------------------------------------------------- account

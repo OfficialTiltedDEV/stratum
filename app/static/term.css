@@ -1,0 +1,12 @@
+/* Stratum browser terminal (shared by the main site and the tablet panel) */
+.st-term{display:flex;flex-direction:column;height:100%;min-height:0;background:#0b0e13;border:1px solid #1f242d;border-radius:8px;overflow:hidden}
+.st-screen{flex:1;min-height:0;padding:8px 4px 4px 10px}
+.st-screen .xterm{height:100%}
+.st-screen .xterm-viewport{background:#0b0e13!important}
+.st-keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-top:1px solid #1f242d;background:#111419}
+.st-keys button{font:500 13px ui-monospace,Menlo,Consolas,monospace;min-width:40px;height:34px;padding:0 10px;border-radius:6px;
+ border:1px solid #2a313c;background:#161a21;color:#e3e7ed;cursor:pointer;text-transform:none;letter-spacing:0}
+.st-keys button:hover{border-color:#545e6d}
+.st-keys button.on{background:#5b8cff;border-color:#5b8cff;color:#fff}
+.st-status{margin-left:auto;font:12px ui-monospace,Menlo,Consolas,monospace;color:#8a94a3}
+.st-status.ok{color:#3ecf8e}.st-status.bad{color:#f0525f}
