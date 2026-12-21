@@ -60,6 +60,14 @@ If your server was installed before the `update` command existed, run this once 
   and falls back to the CPU automatically.
 - **Automatic security updates**: turned on by the installer on Debian/Ubuntu, with status on the
   dashboard and *Install updates now* / *Restart server* buttons for admins.
+- **Electricity cost meter**: measured CPU power plus an allowance for the rest of the PC, priced with
+  live hourly spot prices (Norway NO1–NO5, Sweden SE1–SE4) or a fixed price, with cost today, this
+  month, a month estimate and the cheapest hours ahead.
+- **Now playing & movie night**: see what's playing, on which device, on the Overview and tablet. Movie
+  night postpones library scans and new thumbnails and holds non-critical phone alerts.
+- **Status light & spoken alerts**: at night the tablet can become a soft green / amber / red glow, and
+  read new alerts out loud.
+- **New device alert**: a push notification when an unknown device joins your network.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -200,6 +208,40 @@ day. **Overview → Updates** shows pending updates, the last run and whether a 
 **Administration → Updates & power** has *Check now*, *Install updates now* and *Restart server*.
 Stratum never restarts the server by itself.
 
+## Electricity cost
+
+**Administration → Electricity price**: choose your price area (Norway NO1–NO5 from hvakosterstrommen.no,
+Sweden SE1–SE4 from elprisetjustnu.se) or a fixed price, and add your grid fee and VAT if you want the
+full price. **Overview → Power & cost** then shows power now, price now, cost today and this month, an
+estimate for the month, today's hourly prices, and the cheapest three hours ahead.
+
+Only the CPU's own power can be measured (Intel/AMD energy counter). The rest of the PC (motherboard,
+disks, fans, power-supply losses) is an allowance you can set: a plug-in power meter shows the true total.
+Spot prices don't include grid rent or government support schemes.
+
+## Now playing and movie night
+
+Videos and music playing in Stratum appear on **Overview** and on the tablet (title, poster, who, which
+device, progress). Press **Movie night** on the Overview or the 🎞 button on the tablet: for the next
+4 hours (or until you switch it off) the library isn't rescanned, no new thumbnails are made, and only
+critical alerts are sent to your phone; the others arrive when movie night ends.
+
+## Tablet status light and spoken alerts
+
+On the tablet, tap the gear:
+- **At night (23–07)**: *dim the screen*, *status light* (the whole screen glows green when all is well,
+  amber for a warning, red for a problem or if the server is offline), or *normal*.
+- **Show status light now**: tap the glow to get the stats back.
+- **Speak new alerts**: the tablet reads new alerts out loud (at night, only critical ones).
+
+## New device alert
+
+Every 5 minutes Stratum checks which devices are on your home network. The first check is taken as
+the devices you already have; after that, a new device gives an alert and a phone notification. In
+**Administration → Network devices** you can name devices, mark new ones as known, or switch it off.
+Phones and tablets often use a *private (random) address* per Wi-Fi network, so they can show up as
+new again after a reset or with newer phone software.
+
 ## Using Stratum away from home
 
     sudo stratum remote-access
@@ -264,3 +306,4 @@ same sign-in cookie.
 | ![Admin](docs/screenshots/8-admin.png) | ![Upload resume](docs/screenshots/10-upload-retry.png) |
 | ![Tablet display](docs/screenshots/22-panel-alerts.png) | ![Terminal](docs/screenshots/18-terminal.png) |
 | ![Disk health and updates](docs/screenshots/20-health-top.png) | ![Notifications](docs/screenshots/21-admin-alerts.png) |
+| ![Now playing on the tablet](docs/screenshots/24-panel-nowplaying.png) | ![Status light](docs/screenshots/25-status-light.png) |

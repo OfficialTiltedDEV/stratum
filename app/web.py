@@ -5,6 +5,7 @@ import mimetypes
 import os
 import shutil
 import subprocess
+import threading
 import time
 import traceback
 import urllib.parse
@@ -13,6 +14,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION, files, health, media, stats, terminal
+from .nowplaying import device_name
 from .files import PathError
 from .store import StoreError
 
@@ -47,11 +49,14 @@ class HttpError(Exception):
 
 
 class App:
-    def __init__(self, store, sampler, library, alerts=None):
+    def __init__(self, store, sampler, library, alerts=None, energy=None, devices=None, now=None):
         self.store = store
         self.sampler = sampler
         self.library = library
         self.alerts = alerts
+        self.energy = energy
+        self.devices = devices
+        self.now = now
 
 
 # (method, path) -> (handler name, access) ; access: "public", "user", "admin"
@@ -84,6 +89,17 @@ ROUTES = {
     ("GET", "/api/admin/config"): ("admin_config", "admin"),
     ("GET", "/api/terminal"): ("terminal_session", "admin"),
     ("GET", "/api/health"): ("health_get", "user"),
+    ("POST", "/api/media/playing"): ("playing_report", "user"),
+    ("POST", "/api/media/stopped"): ("playing_stopped", "user"),
+    ("GET", "/api/now"): ("now_get", "user"),
+    ("POST", "/api/movienight"): ("movienight_set", "user"),
+    ("GET", "/api/energy"): ("energy_get", "user"),
+    ("GET", "/api/admin/energy"): ("energy_settings", "admin"),
+    ("POST", "/api/admin/energy"): ("energy_save", "admin"),
+    ("GET", "/api/admin/devices"): ("devices_get", "admin"),
+    ("POST", "/api/admin/devices"): ("devices_change", "admin"),
+    ("POST", "/api/panel/movienight"): ("panel_movienight", "public"),
+    ("GET", "/api/panel/thumb"): ("panel_thumb", "public"),
     ("GET", "/api/admin/notify"): ("notify_get", "admin"),
     ("POST", "/api/admin/notify"): ("notify_save", "admin"),
     ("POST", "/api/admin/notify/test"): ("notify_test", "admin"),
@@ -529,7 +545,8 @@ class Handler(BaseHTTPRequestHandler):
         k = media.kind(path)
         if k not in ("video", "image"):
             raise HttpError(400, "No thumbnail for this file")
-        thumb = media.thumbnail(path, k, self.app.store.cache_dir)
+        night = bool(self.app.now and self.app.now.is_movie_night())
+        thumb = media.thumbnail(path, k, self.app.store.cache_dir, cached_only=night)
         if thumb:
             return self._send_file(thumb, ctype="image/jpeg")
         if k == "image" and os.path.splitext(path)[1].lower() in media.NATIVE_IMAGE_EXT:
@@ -705,6 +722,101 @@ class Handler(BaseHTTPRequestHandler):
         print(f"action: admin '{self.user['name']}' requested '{action}'", flush=True)
         self._json({"ok": True, "queued": action})
 
+    # ---------------------------------------------------- now playing & movie night
+
+    def playing_report(self):
+        b = self._body_json()
+        share = self._share(b.get("share"))
+        path = files.resolve(share["path"], b.get("path", ""))
+        if not os.path.isfile(path):
+            raise HttpError(404, "File not found")
+        rel = files.rel_of(share["path"], path)
+        k = media.kind(path)
+        if k not in ("video", "audio"):
+            raise HttpError(400, "Not a video or audio file")
+        try:
+            pos, dur = float(b.get("pos") or 0), float(b.get("dur") or 0)
+        except (TypeError, ValueError):
+            pos, dur = 0.0, 0.0
+        cover = None
+        if k == "audio":
+            c = str(b.get("cover") or "")
+            if c and media.kind(c) == "image":
+                try:
+                    files.resolve(share["path"], c)
+                    cover = c
+                except PathError:
+                    cover = None
+        client = str(b.get("client", ""))[:40] or self.client_address[0]
+        self.app.now.heartbeat(self.user["name"], client, {
+            "share": share["name"], "path": rel, "name": os.path.basename(rel), "folder": os.path.dirname(rel),
+            "kind": k, "pos": pos, "dur": dur, "paused": bool(b.get("paused")), "cover": cover,
+            "device": device_name(self.headers.get("User-Agent", ""))})
+        self._json({"ok": True, "movie_night": self.app.now.movie_night()})
+
+    def playing_stopped(self):
+        b = self._body_json()
+        self.app.now.stopped(self.user["name"], str(b.get("client", ""))[:40] or self.client_address[0])
+        self._json({"ok": True})
+
+    def now_get(self):
+        self._json({"now": [{k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused",
+                                                  "folder", "share", "path")} for v in self.app.now.current()],
+                    "movie_night": self.app.now.movie_night()})
+
+    def movienight_set(self):
+        b = self._body_json()
+        night = self.app.now.set_movie_night(bool(b.get("on")), b.get("hours", 4), by=self.user["name"])
+        if not night["on"]:
+            self.app.library.rescan()  # catch up on anything that waited
+        self._json(night)
+
+    # ---------------------------------------------------- energy
+
+    def energy_get(self):
+        self._json(self.app.energy.summary())
+
+    def energy_settings(self):
+        from .energy import PRICE_SOURCES
+        self._json({"settings": self.app.energy.settings(), "areas": sorted(PRICE_SOURCES)})
+
+    def energy_save(self):
+        try:
+            self.app.energy.save_settings(self._body_json())
+        except ValueError as e:
+            raise HttpError(400, str(e))
+        self.energy_settings()
+
+    # ---------------------------------------------------- network devices
+
+    def devices_get(self):
+        d = self.app.devices
+        self._json({"enabled": d.enabled(), "last_scan": d.last_scan, "devices": d.list()})
+
+    def devices_change(self):
+        b = self._body_json()
+        d, a, mac = self.app.devices, b.get("action"), str(b.get("mac", "")).lower()
+        try:
+            if a == "known":
+                d.update(mac, known=True)
+            elif a == "unknown":
+                d.update(mac, known=False)
+            elif a == "label":
+                d.update(mac, label=b.get("label", ""))
+            elif a == "forget":
+                d.update(mac, forget=True)
+            elif a == "all_known":
+                d.mark_all_known()
+            elif a in ("enable", "disable"):
+                d.set_enabled(a == "enable")
+            elif a == "scan":
+                threading.Thread(target=d.scan, daemon=True).start()
+            else:
+                raise HttpError(400, "Unknown action")
+        except ValueError as e:
+            raise HttpError(400, str(e))
+        self.devices_get()
+
     # ---------------------------------------------------- terminal
 
     def _same_origin(self):
@@ -766,7 +878,47 @@ class Handler(BaseHTTPRequestHandler):
                                for d in (h.get("smart") or {}).get("disks", [])]
         u = h.get("updates") or {}
         data["updates"] = {k: u.get(k) for k in ("auto", "pending", "security", "reboot_required")}
+        data["now"] = [{k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused", "folder")}
+                       for v in (self.app.now.current() if self.app.now else [])]
+        data["movie_night"] = self.app.now.movie_night() if self.app.now else {"on": False}
+        if self.app.energy:
+            e = self.app.energy.summary()
+            data["energy"] = {k: e[k] for k in ("watts", "measured", "currency", "price_now", "today", "month",
+                                                 "prices_today", "hour_now", "cheapest")}
+        if self.app.devices and self.app.devices.enabled():
+            devs = self.app.devices.list()
+            data["devices"] = {"online": sum(1 for v in devs if v["online"]),
+                               "unknown": sum(1 for v in devs if not v.get("known", True))}
         self._json(data)
+
+    def _panel_allowed(self):
+        return bool(self.user) or self.app.store.panel_check(self.headers.get("X-Stratum-Panel", ""))
+
+    def panel_movienight(self):
+        if not self._panel_allowed():
+            raise HttpError(401, "This display is not paired")
+        b = self._body_json()
+        self._json(self.app.now.set_movie_night(bool(b.get("on")), b.get("hours", 4),
+                                                by=self.user["name"] if self.user else "tablet"))
+
+    def panel_thumb(self):
+        """Poster for something that is playing right now (the only picture a paired screen may see)."""
+        if not self._panel_allowed():
+            raise HttpError(401, "This display is not paired")
+        try:
+            item = self.app.now.current()[int(self._arg("i", "0", False))]
+        except (ValueError, IndexError):
+            raise HttpError(404, "Nothing playing")
+        share = self.app.store.get_share({"name": "", "admin": True, "readonly": True}, item["share"])
+        if not share:
+            raise HttpError(404, "No such share")
+        target = item["cover"] if item["kind"] == "audio" and item.get("cover") else item["path"]
+        path = files.resolve(share["path"], target)
+        k = media.kind(path)
+        thumb = media.thumbnail(path, k, self.app.store.cache_dir, cached_only=True) if k in ("video", "image") else None
+        if not thumb:
+            raise HttpError(404, "No poster")
+        self._send_file(thumb, ctype="image/jpeg")
 
     def panel_pair(self):
         self._body_json()

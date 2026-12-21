@@ -22,9 +22,11 @@ def _header(text):
 
 
 class Alerts:
-    def __init__(self, store, sampler):
+    def __init__(self, store, sampler, devices=None, now=None):
         self.store = store
         self.sampler = sampler
+        self.devices = devices
+        self.now = now
         self.lock = threading.Lock()
         self.file = JsonFile(os.path.join(store.dir, "alerts.json"), lambda: {"active": {}, "history": []})
         self.hot_since = None
@@ -56,6 +58,8 @@ class Alerts:
             return False, "notifications are off"
         if not force and not resolved and SEVERITY[severity] < SEVERITY[s["min_severity"]]:
             return False, "below the chosen level"
+        if not force and severity != "crit" and self.now and self.now.is_movie_night():
+            return False, "held during movie night"  # sent once movie night ends
         prio = "2" if resolved else {"info": "3", "warn": "4", "crit": "5"}[severity]
         tags = "white_check_mark" if resolved else {"info": "information_source", "warn": "warning",
                                                      "crit": "rotating_light"}[severity]
@@ -107,6 +111,17 @@ class Alerts:
         else:
             self.hot_since = None
 
+        if self.devices and self.devices.enabled():
+            for v in self.devices.unknown():
+                who = v.get("name") or "no name"
+                kind = (" It uses a private (random) address, which is typical for phones and tablets."
+                        if v.get("private_mac") else "")
+                found["device:" + v["mac"]] = ("warn", f"New device on your network: {v['ip']}",
+                                               f"{who}, hardware address {v['mac']}, first seen "
+                                               f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(v['first_seen']))}."
+                                               f"{kind} If you don't recognise it, check your Wi-Fi password. "
+                                               "Mark it as known under Administration → Network devices.")
+
         h = health.load(self.store.dir)
         if h:
             for d in (h.get("smart") or {}).get("disks", []):
@@ -157,7 +172,7 @@ class Alerts:
                 a["resolved"] = now
                 history.insert(0, a)
                 changed = True
-                if a.get("notified"):
+                if a.get("notified") and not key.startswith("device:"):
                     self.send("Resolved: " + a["title"], "This problem has cleared.", a["severity"], resolved=True)
             del history[50:]
             if changed:

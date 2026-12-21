@@ -24,6 +24,9 @@ import time  # noqa: E402
 
 from app import VERSION, files, health, media, web  # noqa: E402
 from app.alerts import Alerts  # noqa: E402
+from app.devices import Devices  # noqa: E402
+from app.energy import Energy  # noqa: E402
+from app.nowplaying import NowPlaying  # noqa: E402
 from app.stats import Sampler  # noqa: E402
 from app.store import Store, StoreError  # noqa: E402
 
@@ -109,11 +112,17 @@ def main():
             time.sleep(3600)
     threading.Thread(target=janitor, daemon=True).start()
 
-    alerts = Alerts(store, sampler)
+    now = NowPlaying()
+    library.paused = now.is_movie_night
+    devices = Devices(store)
+    threading.Thread(target=devices.run, daemon=True).start()
+    energy = Energy(store, sampler)
+    threading.Thread(target=energy.run, daemon=True).start()
+    alerts = Alerts(store, sampler, devices, now)
     threading.Thread(target=alerts.run, daemon=True).start()
     threading.Thread(target=media.detect_hw, daemon=True).start()
 
-    httpd = web.serve(web.App(store, sampler, library, alerts), args.host, args.port)
+    httpd = web.serve(web.App(store, sampler, library, alerts, energy, devices, now), args.host, args.port)
     print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
     if not media.FFMPEG:
         print("ffmpeg not found: no thumbnails, and MKV/AVI/HEVC videos won't play in the browser.",

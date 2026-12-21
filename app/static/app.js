@@ -95,6 +95,18 @@ const fail = e => { if (e.status !== 401) toast(e.message || String(e), true); }
 // Thumbnails that fail to load are hidden (inline handlers are blocked by our CSP).
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
 
+// "Now playing": players report in every 10 seconds so Overview and the tablet can show them.
+const CLIENT = sessionStorage.getItem('stratum.client') || (() => {
+  const c = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('stratum.client', c); return c;
+})();
+let NIGHT = {on: false};
+function reportPlaying(item) {
+  api('api/media/playing', {method: 'POST', body: {client: CLIENT, ...item}})
+    .then(r => { NIGHT = r.movie_night || NIGHT; }).catch(() => {});
+}
+function reportStopped() { api('api/media/stopped', {method: 'POST', body: {client: CLIENT}}).catch(() => {}); }
+
 // --------------------------------------------------------------------- state
 let ME = null, STATS = null, HEALTH = null, cleanup = null, statTimer = null, clockTimer = null, healthTimer = null;
 const healthListeners = new Set();
@@ -244,9 +256,11 @@ function chart(series, max, n = 60) {
 }
 
 function viewDashboard() {
-  view().innerHTML = pageHead('system / overview', 'Server overview', '<span id="d-sub">waiting for telemetry…</span>') +
+  view().innerHTML = pageHead('system / overview', 'Server overview', '<span id="d-sub">waiting for telemetry…</span>',
+    `<button id="d-night">${icon('video')} Movie night</button>`) +
    `<div class="grid">
     <div class="c12" id="d-alerts" style="display:none"></div>
+    <div class="c12" id="d-now" style="display:none"></div>
     ${panel('Processor', '<div id="d-cpu"></div>', {cls: 'c4', tag: '01'})}
     ${panel('Memory', '<div id="d-mem"></div>', {cls: 'c4', tag: '02'})}
     ${panel('Network', '<div id="d-net"></div>', {cls: 'c4', tag: '03'})}
@@ -257,6 +271,7 @@ function viewDashboard() {
     ${panel('Thermal', '<div id="d-temps"></div>', {cls: 'c3', tag: '08'})}
     <div class="c12" id="d-raid"></div>
     ${panel('Disk health', '<div id="d-smart"><div class="empty">waiting for the first health check…</div></div>', {cls: 'c7', tag: '10', flush: true})}
+    ${panel('Power &amp; cost', '<div id="d-energy"><div class="empty">measuring…</div></div>', {cls: 'c12', tag: '12'})}
     ${panel('Updates', '<div id="d-updates"><div class="empty">waiting for the first check…</div></div>', {cls: 'c5', tag: '11'})}
    </div>`;
   const render = s => {
@@ -338,6 +353,56 @@ function viewDashboard() {
        ${ME.user.admin ? '<div class="toolbar" style="margin:12px 0 0"><a href="#/admin"><button>Manage updates</button></a></div>' : ''}`;
   };
   healthListeners.add(renderHealth);
+
+  // ---- now playing + movie night
+  const nightBtn = () => {
+    const b = $('#d-night'); if (!b) return;
+    b.className = NIGHT.on ? 'primary' : '';
+    b.innerHTML = `${icon('video')} ${NIGHT.on ? 'Movie night on · until ' + new Date(NIGHT.until * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : 'Movie night'}`;
+  };
+  $('#d-night').onclick = async () => {
+    try { NIGHT = await api('api/movienight', {method: 'POST', body: {on: !NIGHT.on, hours: 4}}); nightBtn();
+      toast(NIGHT.on ? 'movie night on: background jobs wait, only critical alerts buzz your phone' : 'movie night off'); } catch (e) { fail(e); }
+  };
+  const renderNow = d => {
+    NIGHT = d.movie_night; nightBtn();
+    const box = $('#d-now'); if (!box) return;
+    box.style.display = d.now.length ? '' : 'none';
+    box.innerHTML = d.now.length ? panel(`${icon('play')} Now playing`, `<table class="tbl">${d.now.map(n => `<tr>
+      <td style="width:28px">${icon(n.kind === 'audio' ? 'audio' : 'video')}</td>
+      <td><b>${esc(trackTitle(n.name))}</b><div class="sub">${esc(n.folder || n.share)}</div></td>
+      <td class="sub">${esc(n.user)} · ${esc(n.device)}</td>
+      <td style="width:30%"><div class="meter"><i style="width:${n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0}%"></i></div>
+        <div class="sub">${n.paused ? 'paused · ' : ''}${clock(n.pos)} / ${clock(n.dur)}</div></td></tr>`).join('')}</table>`, {tag: '▶', flush: true}) : '';
+  };
+  // ---- power & cost
+  const money = (v, cur) => v == null ? '—' : `${v.toFixed(v < 10 ? 2 : 0)} ${cur.toLowerCase() === 'nok' || cur.toLowerCase() === 'sek' ? 'kr' : cur}`;
+  const hh = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  const renderEnergy = e => {
+    const cur = e.currency, max = Math.max(...e.prices_today.filter(x => x != null), 0.01);
+    const bars = e.prices_today.map((p, h) => `<div title="${pad(h)}:00 · ${p == null ? 'no price' : p.toFixed(2) + ' ' + cur + '/kWh'}"
+       style="flex:1;height:${p == null ? 4 : Math.max(p / max * 100, 4)}%;background:${h === e.hour_now ? 'var(--accent)' : p == null ? 'var(--line)' : 'var(--line2)'};border-radius:2px 2px 0 0"></div>`).join('');
+    $('#d-energy').innerHTML = `<div class="grid" style="gap:16px">
+      <div class="c3"><div class="sub">power now</div><div class="big">${e.watts.toFixed(0)}<small> W</small></div>
+        <div class="sub">${e.measured ? 'measured CPU + rest of PC' : 'estimate (set in Administration)'}</div></div>
+      <div class="c3"><div class="sub">price now</div><div class="big" style="font-size:26px">${e.price_now == null ? '—' : e.price_now.toFixed(2)}<small> ${esc(cur)}/kWh</small></div>
+        <div class="sub">${e.area === 'fixed' ? 'fixed price' : 'spot price, area ' + esc(e.area)}${e.price_error ? ' · <span style="color:var(--warn)">' + esc(e.price_error) + '</span>' : ''}</div></div>
+      <div class="c3"><div class="sub">today</div><div class="big" style="font-size:26px">${money(e.today.cost, cur)}</div>
+        <div class="sub">${e.today.kwh.toFixed(2)} kWh · yesterday ${money(e.yesterday.cost, cur)}</div></div>
+      <div class="c3"><div class="sub">this month</div><div class="big" style="font-size:26px">${money(e.month.cost, cur)}</div>
+        <div class="sub">${e.month.estimate != null ? 'on track for ' + money(e.month.estimate, cur) : ''} · ~${Math.round(e.per_year_kwh)} kWh/year</div></div>
+      <div class="c12"><div class="row"><span class="sub">price per hour today${e.cheapest ? ` · cheapest 3 hours ahead: <b style="color:var(--ok)">${hh(e.cheapest.start)}–${hh(e.cheapest.end)}</b>` : ''}</span>
+        <span class="sub">00 — 12 — 23</span></div>
+        <div style="display:flex;gap:3px;align-items:flex-end;height:60px;margin-top:6px">${bars}</div></div></div>`;
+  };
+  let extraTimer;
+  const pollExtra = async () => {
+    try { renderNow(await api('api/now')); } catch (e) {}
+    try { renderEnergy(await api('api/energy')); } catch (e) {}
+    extraTimer = setTimeout(pollExtra, 10000);
+  };
+  pollExtra();
+  cleanup = () => clearTimeout(extraTimer);
   if (HEALTH) renderHealth(HEALTH); else pollHealth();
   if (STATS) render(STATS);
 }
@@ -671,12 +736,16 @@ async function viewWatch(parts) {
     lastSave = p;
     api('api/media/progress', {method: 'POST', body: {share, path, pos: p, dur: dur()}}).catch(() => {});
   };
+  let lastBeat = 0;
+  const beat = () => { lastBeat = Date.now(); reportPlaying({share, path, pos: pos(), dur: dur(), paused: v.paused}); };
+  v.onplay = beat;
   v.ontimeupdate = () => {
+    if (Date.now() - lastBeat > 10000) beat();
     save(false);
     const sk = $('#w-seek');
     if (transcode && sk && !sk.matches(':active')) { sk.value = Math.floor(pos()); $('#w-cur').textContent = clock(pos()); }
   };
-  v.onpause = () => save(true);
+  v.onpause = () => { save(true); beat(); };
   v.onended = () => api('api/media/progress', {method: 'POST', body: {share, path, pos: dur(), dur: dur()}}).catch(() => {});
   v.onerror = () => { if (v.error) $('#w-msg').innerHTML = `<div class="err">playback failed (code ${v.error.code}). Try downloading the file.</div>`; };
   if (transcode) {
@@ -689,7 +758,7 @@ async function viewWatch(parts) {
     $('#w-resume').innerHTML = `<span class="sub">resumed at ${clock(p.pos)}</span> <button data-a="restart">start over</button>`;
     $('[data-a="restart"]').onclick = () => { load(0); $('#w-resume').innerHTML = ''; };
   } else load(0);
-  cleanup = () => { save(true); v.ontimeupdate = v.onpause = v.onended = v.onerror = null; v.pause(); v.removeAttribute('src'); v.load(); };
+  cleanup = () => { save(true); reportStopped(); v.ontimeupdate = v.onpause = v.onended = v.onerror = v.onplay = null; v.pause(); v.removeAttribute('src'); v.load(); };
 }
 
 // ---------------------------------------------------------------- music
@@ -732,7 +801,15 @@ function step(d) {
 P.audio.onended = () => step(1);
 P.audio.onloadedmetadata = () => { if (!P.transcode && isFinite(P.audio.duration)) P.dur = P.audio.duration; updatePlayer(); };
 P.audio.ontimeupdate = () => updatePlayer();
-P.audio.onplay = P.audio.onpause = () => updatePlayer();
+P.audio.onplay = P.audio.onpause = () => { updatePlayer(); musicBeat(true); };
+let musicLast = 0;
+function musicBeat(force) {
+  const t = P.queue[P.i]; if (!t) return;
+  if (!force && Date.now() - musicLast < 10000) return;
+  musicLast = Date.now();
+  reportPlaying({share: t.share, path: t.path, cover: t.cover || '', pos: P.offset + (P.audio.currentTime || 0), dur: P.dur, paused: P.audio.paused});
+}
+P.audio.addEventListener('timeupdate', () => musicBeat(false));
 
 function renderPlayer() {
   const root = $('#player-root'); if (!root) return;
@@ -771,7 +848,7 @@ function updatePlayer() {
   $('#p-cur').textContent = clock(cur); $('#p-dur').textContent = clock(P.dur);
   const tg = $('#p-toggle'); if (tg) tg.innerHTML = icon(P.audio.paused ? 'play' : 'pause');
 }
-function stopPlayer() { P.audio.pause(); P.audio.removeAttribute('src'); P.queue = []; P.i = -1; const r = $('#player-root'); if (r) r.innerHTML = ''; document.body.classList.remove('has-player'); }
+function stopPlayer() { if (P.queue.length) reportStopped(); P.audio.pause(); P.audio.removeAttribute('src'); P.queue = []; P.i = -1; const r = $('#player-root'); if (r) r.innerHTML = ''; document.body.classList.remove('has-player'); }
 
 async function viewMusic(parts) {
   const lib = await api('api/media/library?kind=audio');
@@ -840,6 +917,8 @@ async function viewAdmin() {
       <div class="toolbar" style="margin:12px 0 0"><button data-a="rescan">${icon('refresh')} Rescan media library</button></div>`, {cls: 'c4', tag: 'A1'})}
     ${panel('Users', '<div id="a-users"></div>', {cls: 'c8', tag: 'A2', flush: true})}
     ${panel('Shares', '<div id="a-shares"></div>', {cls: 'c12', tag: 'A3', flush: true, right: 'folders exposed over the web'})}
+    ${panel('Electricity price', '<div id="a-energy"></div>', {cls: 'c6', tag: 'A8', right: 'for the cost meter on Overview'})}
+    ${panel('Network devices', '<div id="a-devices"></div>', {cls: 'c6', tag: 'A9', flush: true, right: 'alerts when something new joins'})}
     ${panel('Notifications', '<div id="a-notify"></div>', {cls: 'c6', tag: 'A6', right: 'push alerts to your phone'})}
     ${panel('Updates & power', '<div id="a-updates"></div>', {cls: 'c6', tag: 'A7'})}
     ${panel('Display panels', '<div id="a-panels"></div>', {cls: 'c12', tag: 'A5', flush: true, right: 'always-on stats screens, e.g. a tablet next to the server'})}
@@ -954,6 +1033,62 @@ async function viewAdmin() {
       toast(a === 'reboot' ? 'restarting… reconnect in a minute or two' : a === 'update' ? 'installing updates in the background' : 'checking…');
       setTimeout(async () => { try { drawUpdates(await api('api/health')); } catch (e) {} }, a === 'update' ? 15000 : 4000);
     } catch (err) { fail(err); }
+  });
+
+  // ---- electricity price
+  const drawEnergy = d => {
+    const s = d.settings;
+    $('#a-energy').innerHTML = `<form class="form" id="e-form" style="max-width:none">
+      <label>price area<select name="area"><option value="fixed" ${s.area === 'fixed' ? 'selected' : ''}>Fixed price (I'll type it)</option>
+        ${d.areas.map(a => `<option value="${a}" ${s.area === a ? 'selected' : ''}>${a.startsWith('NO') ? 'Norway' : 'Sweden'} ${a} · live spot price</option>`).join('')}</select></label>
+      <div class="sub">Norway: NO1 east · NO2 south · NO3 middle · NO4 north · NO5 west. Sweden: SE1 north … SE4 south.</div>
+      <div style="display:flex;gap:8px"><label style="flex:1">fixed price per kWh<input type="text" name="fixed_price" value="${s.fixed_price}"></label>
+        <label style="width:110px">currency<input type="text" name="currency" value="${esc(s.currency)}"></label></div>
+      <label>extra per kWh (grid fee, supplier markup)<input type="text" name="extra" value="${s.extra}"></label>
+      <label class="check"><input type="checkbox" name="vat" ${s.vat ? 'checked' : ''}> add 25% VAT</label>
+      <div style="display:flex;gap:8px"><label style="flex:1">watts for the rest of the PC<input type="text" name="other_watts" value="${s.other_watts}"></label>
+        <label style="flex:1">estimate if CPU power can't be read<input type="text" name="fallback_watts" value="${s.fallback_watts}"></label></div>
+      <div class="sub">The CPU's own use is measured. The rest (motherboard, disks, fans, power supply) is an allowance: a plug-in power meter shows the true total.</div>
+      <div><button class="primary" type="submit">Save</button></div></form>`;
+  };
+  drawEnergy(await api('api/admin/energy'));
+  $('#a-energy').addEventListener('submit', async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const num = k => parseFloat(String(f.get(k)).replace(',', '.'));
+    try {
+      drawEnergy(await api('api/admin/energy', {method: 'POST', body: {area: f.get('area'), fixed_price: num('fixed_price'), currency: f.get('currency'),
+        extra: num('extra'), vat: !!f.get('vat'), other_watts: num('other_watts'), fallback_watts: num('fallback_watts')}}));
+      toast('electricity settings saved');
+    } catch (err) { fail(err); }
+  });
+
+  // ---- network devices
+  const drawDevices = d => {
+    const unknown = d.devices.filter(v => !v.known).length;
+    $('#a-devices').innerHTML = `<div class="toolbar" style="padding:10px 14px;margin:0;border-bottom:1px solid var(--line)">
+       <label class="check"><input type="checkbox" id="dv-on" ${d.enabled ? 'checked' : ''}> watch for new devices</label>
+       <button data-dv="scan">${icon('refresh')} Scan now</button>${unknown ? `<button data-dv="all_known">Mark all ${unknown} as known</button>` : ''}
+       <span class="sub" style="margin-left:auto">${d.devices.filter(v => v.online).length} online${d.last_scan ? ' · scanned ' + when(d.last_scan) : ''}</span></div>
+      <div style="max-height:420px;overflow:auto"><table class="tbl"><tr><th></th><th>device</th><th>address</th><th></th></tr>${d.devices.map(v => `<tr>
+       <td style="width:14px"><span class="led ${v.online ? '' : 'off'}"></span></td>
+       <td><input type="text" data-label="${esc(v.mac)}" value="${esc(v.label)}" placeholder="${esc(v.name || 'name this device')}" style="width:100%">
+         ${!v.known ? '<span class="pill warn" style="margin-top:4px">new</span>' : ''}${v.private_mac ? ' <span class="sub">private address (phone/tablet)</span>' : ''}</td>
+       <td class="mono sub">${esc(v.ip)}<br>${esc(v.mac)}</td>
+       <td style="text-align:right;white-space:nowrap">${v.known ? '' : `<button class="primary" data-dv="known" data-mac="${esc(v.mac)}">Known</button>`}
+         <button class="icon" title="Forget" data-dv="forget" data-mac="${esc(v.mac)}">${icon('trash')}</button></td></tr>`).join('') ||
+       '<tr><td colspan="4" class="sub">No devices seen yet. The first scan runs a minute after Stratum starts.</td></tr>'}</table></div>`;
+  };
+  drawDevices(await api('api/admin/devices'));
+  const devAction = async body => { try { drawDevices(await api('api/admin/devices', {method: 'POST', body})); } catch (err) { fail(err); } };
+  $('#a-devices').addEventListener('click', e => {
+    const b = e.target.closest('[data-dv]'); if (!b) return;
+    if (b.dataset.dv === 'scan') { devAction({action: 'scan'}); toast('scanning… refresh in a few seconds'); return; }
+    if (b.dataset.dv === 'forget' && !confirm('Forget this device? If it comes back it will count as new.')) return;
+    devAction({action: b.dataset.dv, mac: b.dataset.mac});
+  });
+  $('#a-devices').addEventListener('change', e => {
+    if (e.target.id === 'dv-on') devAction({action: e.target.checked ? 'enable' : 'disable'});
+    if (e.target.dataset.label) devAction({action: 'label', mac: e.target.dataset.label, label: e.target.value});
   });
 
   const panelUrl = location.origin + '/panel';

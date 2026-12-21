@@ -52,11 +52,17 @@ class Library:
         self.scanning = False
         self.lock = threading.Lock()
         self.wake = threading.Event()
+        self.paused = lambda: False  # set to "is it movie night?"
+        self.deferred = False
 
     def run(self):
         while True:
-            self.scan()
-            self.wake.wait(self.interval)
+            if self.paused():
+                self.deferred = True  # movie night: scan afterwards
+            else:
+                self.deferred = False
+                self.scan()
+            self.wake.wait(60 if self.deferred else self.interval)
             self.wake.clear()
 
     def rescan(self):
@@ -182,7 +188,7 @@ def is_native(path, k, info):
 _thumb_slots = threading.Semaphore(2)
 
 
-def thumbnail(path, k, cache_dir):
+def thumbnail(path, k, cache_dir, cached_only=False):
     """Return a cached JPEG thumbnail path, or None if one can't be made."""
     if not FFMPEG:
         return None
@@ -194,6 +200,8 @@ def thumbnail(path, k, cache_dir):
     out = os.path.join(cache_dir, "thumbs", key[:2], key + ".jpg")
     if os.path.exists(out):
         return out if os.path.getsize(out) > 0 else None
+    if cached_only:
+        return None
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = out + ".tmp.jpg"
     with _thumb_slots:

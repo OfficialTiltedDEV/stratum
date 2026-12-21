@@ -23,7 +23,9 @@ const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const TERM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>';
 const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
 let token = localStorage.getItem(TOKEN_KEY) || '';
-let prefs = Object.assign({dim: true}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
+let prefs = Object.assign({night: 'dim', speak: false}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
+if (typeof prefs.dim === 'boolean') { prefs.night = prefs.dim ? 'dim' : 'off'; delete prefs.dim; }  // older setting
+const FILM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 13h5M2 18h5M17 8h5M17 13h5M17 18h5"/></svg>';
 const savePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
 let mode = '', lastOk = 0, lastData = null, timer = null;
 
@@ -74,6 +76,7 @@ function skeleton() {
     <div class="meta" id="meta"></div>
     <div class="grow"></div>
     <div class="clock"><div class="t" id="time">--:--</div><div class="d" id="date"></div></div>
+    <button class="gear" id="night-btn" aria-label="Movie night">${FILM_ICON}</button>
     <button class="gear" id="term-btn" aria-label="Terminal">${TERM_ICON}</button>
     <button class="gear" id="gear" aria-label="Settings">${GEAR}</button>
    </header>
@@ -97,11 +100,19 @@ function skeleton() {
     <section class="tile t-sys"><h2>System</h2>
      <div class="status"><div><div class="sub-h">services</div><div class="list" id="svcs"></div></div>
       <div><div class="sub-h">disks &amp; sensors</div><div class="list" id="temps"></div></div></div>
-     <div class="lib"><div><b id="lib-v">–</b><span>videos</span></div><div><b id="lib-a">–</b><span>tracks</span></div><div><b id="lib-i">–</b><span>photos</span></div></div></section>
+     <div class="lib" id="lib"></div></section>
    </main>
    <footer class="foot"><span id="foot-l"></span><span id="foot-r"></span></footer></div>`;
   $('#gear').onclick = menu;
   $('#term-btn').onclick = terminalOverlay;
+  $('#night-btn').onclick = async () => {
+    const on = !(lastData && lastData.movie_night && lastData.movie_night.on);
+    try {
+      const r = await fetch('api/panel/movienight', {method: 'POST', body: JSON.stringify({on, hours: 4}),
+        headers: {'X-Stratum': '1', 'X-Stratum-Panel': token, 'Content-Type': 'application/json'}});
+      if (r.ok) { if (lastData) lastData.movie_night = await r.json(); toast(on ? 'Movie night on for 4 hours' : 'Movie night off'); poll(); }
+    } catch (e) {}
+  };
 }
 function ring(id) {
   return `<svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="52" stroke-width="10"/>
@@ -179,8 +190,28 @@ function render(s) {
   pill.className = 'alert-pill' + (crit ? ' crit' : warn ? ' warn' : al.length ? ' info' : '');
   $('#temps').innerHTML = disks + raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
      <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid || disks ? '' : '<div class="none">no sensors</div>'));
-  const lib = s.library || {};
-  $('#lib-v').textContent = lib.video ?? '–'; $('#lib-a').textContent = lib.audio ?? '–'; $('#lib-i').textContent = lib.image ?? '–';
+  // bottom of the System tile: what's playing, or cost / price / devices
+  const kr = c => (c || '').toLowerCase() === 'nok' || (c || '').toLowerCase() === 'sek' ? 'kr' : (c || '');
+  const now = s.now || [], e = s.energy, dv = s.devices;
+  const libEl = $('#lib');
+  if (now.length) {
+    const n = now[0], pct = n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0;
+    libEl.className = 'lib playing';
+    libEl.innerHTML = `<div class="np"><div class="poster"><img src="api/panel/thumb?i=0&t=${encodeURIComponent(n.name)}" alt="" data-hide></div>
+      <div class="np-txt"><div class="k">${n.paused ? 'PAUSED' : 'NOW PLAYING'}${now.length > 1 ? ` · +${now.length - 1} more` : ''}</div>
+      <div class="t">${esc(n.name.replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s.\-_]+(?=\S)/, ''))}</div>
+      <div class="s">${esc(n.user)} · ${esc(n.device)}</div>
+      <div class="bar"><b style="width:${pct}%"></b></div></div></div>`;
+  } else {
+    libEl.className = 'lib';
+    libEl.innerHTML = `<div><b>${e && e.today ? e.today.cost.toFixed(2) : '–'}</b><span>${e ? kr(e.currency) + ' today' : 'cost today'}</span></div>
+      <div><b>${e && e.price_now != null ? e.price_now.toFixed(2) : '–'}</b><span>${e ? kr(e.currency) + '/kWh now' : 'price now'}</span></div>
+      <div><b>${dv ? dv.online : '–'}</b><span>${dv && dv.unknown ? `<span style="color:var(--warn)">${dv.unknown} new</span>` : 'devices online'}</span></div>`;
+  }
+  const mn = s.movie_night && s.movie_night.on;
+  $('#night-btn').classList.toggle('on', !!mn);
+  speakNew(s.alerts || []);
+  ambient(s);
   const top = al[0];
   $('#foot-l').innerHTML = top ? `<span style="color:${top.severity === 'crit' ? 'var(--bad)' : top.severity === 'warn' ? 'var(--warn)' : 'var(--dim)'}">⚠ ${esc(top.title)}</span>`
     : esc(`${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`);
@@ -213,6 +244,45 @@ async function poll() {
 function start() { skeleton(); poll(); }
 
 // ------------------------------------------------- clock, dimming, burn-in, wake lock
+// Thumbnails that fail to load are hidden (inline handlers are blocked by the page's security policy).
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
+
+// ------------------------------------------------------------ spoken alerts
+let spokenKeys = null;
+function speakNew(alerts) {
+  const keys = new Set(alerts.map(a => a.title));
+  if (spokenKeys && prefs.speak && 'speechSynthesis' in window) {
+    const night = isNight();
+    alerts.filter(a => !spokenKeys.has(a.title) && (!night || a.severity === 'crit')).forEach(a => {
+      const u = new SpeechSynthesisUtterance(`Server alert. ${a.title}`);
+      u.rate = 0.95; speechSynthesis.speak(u);
+    });
+  }
+  spokenKeys = keys;
+}
+
+// ------------------------------------------------------------- status light
+// At night (or on request) the whole screen becomes a soft glow: green = fine, amber = warning, red = problem.
+let lightForced = false, lightSnoozeUntil = 0;
+const isNight = () => { const h = new Date().getHours(); return h >= 23 || h < 7; };
+function ambient(s) {
+  let el = $('#glow');
+  const want = lastOk && (lightForced || (prefs.night === 'light' && isNight())) && Date.now() > lightSnoozeUntil;
+  if (!want) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div'); el.id = 'glow';
+    el.onclick = () => { lightForced = false; lightSnoozeUntil = Date.now() + 120000; el.remove(); };
+    document.body.appendChild(el);
+  }
+  const al = (s && s.alerts) || [], offline = Date.now() - lastOk > 15000;
+  const level = offline || al.some(a => a.severity === 'crit') ? 'bad' : al.some(a => a.severity === 'warn') ? 'warn' : 'ok';
+  const d = new Date();
+  el.className = 'glow ' + level;
+  el.innerHTML = `<div class="g-time">${pad(d.getHours())}:${pad(d.getMinutes())}</div>
+    <div class="g-msg">${offline ? 'Server offline' : level === 'ok' ? 'All good' : esc(al[0].title)}</div>
+    <div class="g-hint">tap to show stats</div>`;
+}
+
 function tick() {
   const d = new Date();
   if ($('#time')) {
@@ -220,7 +290,8 @@ function tick() {
     $('#date').textContent = d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
   }
   const night = d.getHours() >= 23 || d.getHours() < 7;
-  $('#dim').style.opacity = prefs.dim && night ? '.6' : '0';
+  $('#dim').style.opacity = prefs.night === 'dim' && night ? '.6' : '0';
+  if (mode === 'dash') ambient(lastData);
 }
 setInterval(tick, 1000);
 // move everything a few pixels every 3 minutes so nothing sits in one spot for days
@@ -245,7 +316,9 @@ function menu() {
   const awake = !!wake, canWake = 'wakeLock' in navigator;
   box.innerHTML = `<div class="box"><h3>Display settings</h3>
     ${fsOK ? `<button data-a="fs">Full screen <span>⤢</span></button>` : ''}
-    <button data-a="dim">Dim at night (23–07) <span>${prefs.dim ? 'ON' : 'OFF'}</span></button>
+    <button data-a="night">At night (23–07) <span>${{dim: 'dim the screen', light: 'status light', off: 'normal'}[prefs.night]}</span></button>
+    <button data-a="light">Show status light now <span>tap it to come back</span></button>
+    <button data-a="speak">Speak new alerts <span>${prefs.speak ? 'ON' : 'OFF'}</span></button>
     <button data-a="wake">Keep screen on <span>${awake ? 'ON' : canWake ? 'tap to enable' : 'not available'}</span></button>
     ${canWake ? '' : `<div class="note">This browser can't keep the screen on for a plain http address. On the tablet, set
       <b>Settings → Display → Screen timeout</b> to the longest value, or on Android turn on
@@ -256,7 +329,13 @@ function menu() {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (e.target === box || a === 'close') return box.remove();
     if (a === 'fs') { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); box.remove(); }
-    if (a === 'dim') { prefs.dim = !prefs.dim; savePrefs(); tick(); box.remove(); menu(); }
+    if (a === 'night') { prefs.night = {dim: 'light', light: 'off', off: 'dim'}[prefs.night]; savePrefs(); tick(); box.remove(); menu(); }
+    if (a === 'light') { lightForced = true; lightSnoozeUntil = 0; box.remove(); ambient(lastData); }
+    if (a === 'speak') {
+      prefs.speak = !prefs.speak; savePrefs();
+      if (prefs.speak && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('Alerts will be spoken.'));
+      box.remove(); menu();
+    }
     if (a === 'wake') { toast(await keepAwake() ? 'Screen will stay on' : 'Not available in this browser'); box.remove(); }
     if (a === 'unpair' && confirm('Unpair this screen? You will need to approve a new code to use it again.')) {
       localStorage.removeItem(TOKEN_KEY); token = ''; box.remove(); pair();

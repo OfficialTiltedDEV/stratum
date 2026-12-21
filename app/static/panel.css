@@ -159,3 +159,36 @@ body{background-image:radial-gradient(ellipse at 50% -20%,rgba(91,140,255,.07),t
 .alert-pill.info{border:1px solid var(--line2);color:var(--dim)}
 .alert-pill.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn);border:1px solid var(--warn)}
 .alert-pill.crit{background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--bad);border:1px solid var(--bad);animation:blink 1.6s infinite}
+
+/* movie night button state */
+.gear.on{background:var(--accent);border-color:var(--accent);color:#fff}
+/* now playing card (bottom of System tile) */
+.lib.playing{grid-template-columns:1fr}
+.np{display:flex;gap:calc(var(--u)*1.2);align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:calc(var(--u)*.6);
+ padding:calc(var(--u)*.8);text-align:left}
+.np .poster{width:calc(var(--u)*11);aspect-ratio:16/9;border-radius:calc(var(--u)*.4);background:var(--line);overflow:hidden;flex:none}
+.np .poster img{width:100%;height:100%;object-fit:cover;display:block}
+.np-txt{min-width:0;flex:1}
+.np-txt .k{font-family:var(--mono);font-size:calc(var(--u)*.9);letter-spacing:.14em;color:var(--accent)}
+.np-txt .t{font-size:calc(var(--u)*1.7);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np-txt .s{font-family:var(--mono);font-size:calc(var(--u)*1);color:var(--dim)}
+.np-txt .bar{height:calc(var(--u)*.5);background:var(--line);border-radius:9px;margin-top:calc(var(--u)*.6);overflow:hidden}
+.np-txt .bar b{display:block;height:100%;background:var(--accent)}
+.lib span span{letter-spacing:.12em}
+/* status light */
+.glow{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*1.5);
+ background:#000;cursor:pointer;transition:background 2s}
+.glow.ok{background:radial-gradient(ellipse at center,rgba(62,207,142,.30),rgba(62,207,142,.06) 55%,#000 85%),#000}
+.glow.warn{background:radial-gradient(ellipse at center,rgba(242,169,59,.38),rgba(242,169,59,.08) 55%,#000 85%),#000}
+.glow.bad{background:radial-gradient(ellipse at center,rgba(240,82,95,.45),rgba(240,82,95,.10) 55%,#000 85%),#000;animation:pulse-glow 3s infinite}
+@keyframes pulse-glow{50%{filter:brightness(.6)}}
+.glow .g-time{font-family:var(--mono);font-size:calc(var(--u)*7);font-weight:600;color:rgba(255,255,255,.85)}
+.glow .g-msg{font-size:calc(var(--u)*2.4);color:rgba(255,255,255,.8);max-width:80vw;text-align:center}
+.glow .g-hint{font-family:var(--mono);font-size:calc(var(--u)*1);letter-spacing:.14em;color:rgba(255,255,255,.35);text-transform:uppercase}
+
+.lib.playing > .np{padding:calc(var(--u)*.8)}
+.lib.playing .np div{background:none;border:0;padding:0;border-radius:0;text-align:left}
+.lib.playing .np .poster{width:calc(var(--u)*9);background:var(--line);border-radius:calc(var(--u)*.4)}
+.lib.playing .np .np-txt .t{font-size:calc(var(--u)*1.5)}
+.lib.playing .np .np-txt .bar{background:var(--line);border-radius:9px;height:calc(var(--u)*.5)}
+.lib.playing .np .np-txt .bar b{display:block}
