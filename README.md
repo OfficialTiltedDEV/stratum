@@ -85,7 +85,7 @@ If your server was installed before the `update` command existed, run this once 
 - **Fans**: live fan speeds and temperatures, an alert if a fan stops, and optional fan control
   (fixed speed or temperature curve) with safety limits.
 - **Now playing everywhere**: playback through VLC on the network drive or the TV's media player is
-  noticed too, and the tablet switches to a full-screen poster view while something plays.
+  noticed too, and the tablet can switch to a full-screen poster view while something plays (off by default).
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -286,9 +286,9 @@ Wrong match? Open the movie and click **Fix match** (admins) to correct the titl
 
 ## Now playing on the tablet
 
-The tablet shows a full-screen *Now playing* view (poster, title, which device, progress and when it
+The tablet can show a full-screen *Now playing* view (poster, title, which device, progress and when it
 ends) whenever something plays, whether in Stratum, in VLC through the network drive, or in the TV's
-media player (DLNA). Tap it to see the stats; turn it off in the tablet's settings.
+media player (DLNA). It is off by default: turn it on in the tablet's settings (gear). Tap it to see the stats.
 
 Playback outside Stratum is noticed by a small read-only helper (`stratum-watch.service`) that looks at
 which media files the network drive and the TV media server have open. Name your devices under

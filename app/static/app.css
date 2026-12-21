@@ -351,3 +351,12 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .dh-nums{display:flex;flex-wrap:wrap;gap:4px 18px;font-family:var(--mono);font-size:12.5px}
 .dh-nums i{font-style:normal;color:var(--dim);margin-right:6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase}
 .dh-why{font-size:12.5px;color:var(--warn)}.dh.fail .dh-why{color:var(--bad)}
+
+/* long names without spaces (Release.Name.2001.1080p.BluRay…) must wrap instead of widening the page */
+.section-h{overflow-wrap:anywhere;min-width:0}
+.tiles{min-width:0}
+.tiles > *{min-width:0}
+.toolbar{flex-wrap:wrap;min-width:0;max-width:100%}
+.toolbar select,.toolbar input{max-width:100%;min-width:0;text-overflow:ellipsis}
+@media (max-width:700px){.toolbar select{max-width:60vw}}
+@media (max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}

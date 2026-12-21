@@ -689,7 +689,17 @@ async function viewVideos() {
   const draw = q => {
     const f = q ? items.filter(i => (i.path + ' ' + ((i.meta || {}).title || '')).toLowerCase().includes(q)) : items;
     const groups = new Map();
-    f.forEach(i => { const k = `${i.share}/${i.folder}`.replace(/\/$/, ''); groups.has(k) || groups.set(k, []); groups.get(k).push(i); });
+    // A folder holding a single film ("Rush.Hour.1998.1080p.BluRay…/film.mkv") is not a section of its own:
+    // it joins the folder above it, so a movie collection reads as one shelf.
+    const perFolder = new Map();
+    f.forEach(i => { const k = i.share + '/' + (i.folder || ''); perFolder.set(k, (perFolder.get(k) || 0) + 1); });
+    const shelf = i => {
+      let folder = i.folder || '';
+      while (folder && perFolder.get(i.share + '/' + folder) === 1 && !f.some(o => o !== i && o.share === i.share && (o.folder || '').startsWith(folder + '/')))
+        folder = folder.includes('/') ? folder.slice(0, folder.lastIndexOf('/')) : '';
+      return folder ? `${i.share} / ${folder.replace(/\//g, ' / ')}` : i.share;
+    };
+    f.forEach(i => { const k = shelf(i); groups.has(k) || groups.set(k, []); groups.get(k).push(i); });
     $('#v-body').innerHTML = (cont.length && !q ? `<div class="section-h">continue watching <span class="n">${cont.length}</span></div><div class="tiles">${cont.map(p => tile({share: p.share, path: p.path, name: p.name, folder: parentOf(p.path)})).join('')}</div>` : '') +
       ([...groups].map(([k, list]) => `<div class="section-h">${esc(k)} <span class="n">${list.length}</span></div><div class="tiles">${list.map(tile).join('')}</div>`).join('') ||
        `<div class="empty">${q ? 'no matches' : lib.scanning ? 'scanning library…' : 'No videos yet. Put video files in a media share (for example Media/Movies) and they appear here.'}</div>`);

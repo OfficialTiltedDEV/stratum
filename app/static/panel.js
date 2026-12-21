@@ -285,12 +285,12 @@ function pageList(el, rows, empty, labelEl) {
 
 // ----------------------------------------------------- full-screen now playing
 // When something starts playing anywhere (Stratum, VLC on the network drive, the TV's media player),
-// the tablet shows it big: poster, title, device, progress and when it ends. Tap to see the stats.
+// the tablet can show it big: poster, title, device, progress and when it ends. Off unless turned on in the menu.
 let nowSnooze = 0, nowKey = '';
 function nowFull(now) {
   let el = $('#nowfull');
   const n = now && now[0];
-  if (!n || prefs.nowfull === false || Date.now() < nowSnooze) { if (el) el.remove(); nowKey = ''; return; }
+  if (!n || prefs.nowfull !== true || Date.now() < nowSnooze) { if (el) el.remove(); nowKey = ''; return; }
   const m = n.meta || {}, title = m.title || n.name.replace(/\.[^.]+$/, '');
   const key = n.name + '|' + (n.device || '');
   if (!el || key !== nowKey) {
@@ -390,7 +390,7 @@ function menu() {
     <button data-a="night">At night (23–07) <span>${{dim: 'dim the screen', light: 'status light', off: 'normal'}[prefs.night]}</span></button>
     <button data-a="light">Show status light now <span>tap it to come back</span></button>
     <button data-a="speak">Speak new alerts <span>${prefs.speak ? 'ON' : 'OFF'}</span></button>
-    <button data-a="nowfull">Show what's playing full screen <span>${prefs.nowfull === false ? 'OFF' : 'ON'}</span></button>
+    <button data-a="nowfull">Show what's playing full screen <span>${prefs.nowfull === true ? 'ON' : 'OFF'}</span></button>
     <button data-a="wake">Keep screen on <span>${awake ? 'ON' : canWake ? 'tap to enable' : 'not available'}</span></button>
     ${canWake ? '' : `<div class="note">This browser can't keep the screen on for a plain http address. On the tablet, set
       <b>Settings → Display → Screen timeout</b> to the longest value, or on Android turn on
@@ -403,7 +403,7 @@ function menu() {
     if (a === 'fs') { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); box.remove(); }
     if (a === 'night') { prefs.night = {dim: 'light', light: 'off', off: 'dim'}[prefs.night]; savePrefs(); tick(); box.remove(); menu(); }
     if (a === 'light') { lightForced = true; lightSnoozeUntil = 0; box.remove(); ambient(lastData); }
-    if (a === 'nowfull') { prefs.nowfull = prefs.nowfull === false; savePrefs(); nowSnooze = 0; box.remove(); menu(); if (lastData) nowFull(lastData.now); }
+    if (a === 'nowfull') { prefs.nowfull = prefs.nowfull !== true; savePrefs(); nowSnooze = 0; box.remove(); menu(); if (lastData) nowFull(lastData.now); }
     if (a === 'speak') {
       prefs.speak = !prefs.speak; savePrefs();
       if (prefs.speak && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('Alerts will be spoken.'));
