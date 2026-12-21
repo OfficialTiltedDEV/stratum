@@ -255,19 +255,29 @@ def detect_hw():
                   status="no permission for the graphics device: run  sudo usermod -aG render,video stratum  and restart Stratum")
         return HW
     last_err = ""
-    for dev in usable:
-        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-vaapi_device", dev,
-               "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-frames:v", "10",
-               "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            last_err = str(e)
-            continue
-        if r.returncode == 0:
-            HW.update(checked=True, vaapi=dev, status=f"active: hardware H.264 encoding on {dev}")
-            return HW
-        last_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+    # Try the default VA-API driver first, then the older Intel one: on Skylake/Kaby Lake (6th/7th gen) Debian's
+    # free "iHD" driver can't encode, while "i965" can. A graphics card (e.g. NVIDIA) simply fails the test.
+    preset = os.environ.get("LIBVA_DRIVER_NAME")
+    for driver in ([preset] if preset else [None, "i965"]):
+        env = dict(os.environ)
+        if driver:
+            env["LIBVA_DRIVER_NAME"] = driver
+        for dev in usable:
+            cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-vaapi_device", dev,
+                   "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-frames:v", "10",
+                   "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"]
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                last_err = str(e)
+                continue
+            if r.returncode == 0:
+                if driver:
+                    os.environ["LIBVA_DRIVER_NAME"] = driver  # every later ffmpeg uses the same driver
+                HW.update(checked=True, vaapi=dev,
+                          status=f"active: hardware H.264 encoding on {dev}" + (f" ({driver} driver)" if driver else ""))
+                return HW
+            last_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
     HW.update(checked=True, vaapi=None,
               status="the graphics driver can't encode H.264 (install intel-media-va-driver or i965-va-driver): " + last_err[:160])
     return HW
