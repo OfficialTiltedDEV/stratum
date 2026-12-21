@@ -1024,7 +1024,7 @@ async function viewAdmin() {
   view().innerHTML = pageHead('control / administration', 'Administration', `data directory <code>${esc(cfg.data_dir)}</code>`) + `<div class="grid">
     ${panel('Media engine', `<table class="kv"><tr><td>ffmpeg</td><td>${cfg.ffmpeg ? `<span class="pill good">online</span> ${esc(cfg.ffmpeg)}` : '<span class="pill warn">not installed</span>'}</td></tr>
       <tr><td>thumbnails</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr><tr><td>live transcoding</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr>
-      <tr><td>hardware encoding</td><td>${cfg.hw && cfg.hw.vaapi ? '<span class="pill good">quick sync</span>' : '<span class="pill">cpu</span>'}</td></tr></table>
+      <tr><td>hardware encoding</td><td>${cfg.hw && cfg.hw.nvenc ? '<span class="pill good">nvidia card</span>' : cfg.hw && cfg.hw.vaapi ? '<span class="pill good">intel quick sync</span>' : '<span class="pill warn">processor (no hardware)</span>'}</td></tr></table>
       <div class="sub" style="margin-top:8px">${esc(cfg.hw ? cfg.hw.status : '')}</div>
       <div class="toolbar" style="margin:12px 0 0"><button data-a="rescan">${icon('refresh')} Rescan media library</button></div>`, {cls: 'c4', tag: 'A1'})}
     ${panel('Users', '<div id="a-users"></div>', {cls: 'c8', tag: 'A2', flush: true})}
