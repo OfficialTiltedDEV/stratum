@@ -625,6 +625,7 @@ async function uploadFiles(list, share, path, onDone) {
   });
   const sum = () => { const done = UP.rows.filter(r => r.finished).length; const s = $('#up-sum'); if (s) s.textContent = `${done}/${UP.rows.length}`; };
   sum();
+  clearTimeout(UP.hideTimer);  // a new upload keeps the panel open
   UP.active++;
   let ok = 0;
   for (let i = 0; i < list.length; i++) {
@@ -643,7 +644,9 @@ async function uploadFiles(list, share, path, onDone) {
   }
   UP.active--;
   toast(`uploaded ${ok} of ${list.length} file(s)`, ok < list.length);
-  if (!UP.active && UP.rows.every(r => r.finished && !r.bar.style.background)) setTimeout(() => { if (!UP.active) { box.remove(); UP.rows = []; } }, 5000);
+  clearTimeout(UP.hideTimer);
+  if (!UP.active && UP.rows.every(r => r.finished && !r.bar.style.background))
+    UP.hideTimer = setTimeout(() => { if (!UP.active) { box.remove(); UP.rows = []; } }, 8000);
   if (onDone) onDone();
   else if (location.hash.startsWith(route(['files', share]))) navigate();
 }
