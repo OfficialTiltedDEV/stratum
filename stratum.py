@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Stratum - home server dashboard, NAS and media streaming for any Linux distribution.
+
+Start the server:
+    python3 stratum.py [serve] [--host 0.0.0.0] [--port 8088] [--data DIR]
+
+Manage accounts (works while the server is running):
+    python3 stratum.py adduser NAME [--admin] [--readonly]
+    python3 stratum.py passwd NAME
+    python3 stratum.py deluser NAME
+    python3 stratum.py users
+"""
+
+import argparse
+import getpass
+import os
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import time  # noqa: E402
+
+from app import VERSION, files, media, web  # noqa: E402
+from app.stats import Sampler  # noqa: E402
+from app.store import Store, StoreError  # noqa: E402
+
+
+def ask_password(args):
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\n")
+    while True:
+        a = getpass.getpass("Password: ")
+        if a == getpass.getpass("Repeat password: "):
+            return a
+        print("The passwords don't match. Try again.")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="stratum", description="Stratum home server")
+    ap.add_argument("--data", default=os.environ.get("STRATUM_DATA", os.path.join(HERE, "data")),
+                    help="folder for settings, accounts and caches")
+    sub = ap.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("serve", help="run the server (default)")
+    for p in (ap, s):
+        p.add_argument("--host", default=os.environ.get("STRATUM_HOST", "0.0.0.0"))
+        p.add_argument("--port", type=int, default=int(os.environ.get("STRATUM_PORT", "8088")))
+
+    a = sub.add_parser("adduser", help="create an account")
+    a.add_argument("name")
+    a.add_argument("--admin", action="store_true", help="can manage users and shares")
+    a.add_argument("--readonly", action="store_true", help="can't upload, rename or delete")
+    a.add_argument("--password-stdin", action="store_true")
+    p = sub.add_parser("passwd", help="set a new password")
+    p.add_argument("name")
+    p.add_argument("--password-stdin", action="store_true")
+    d = sub.add_parser("deluser", help="delete an account")
+    d.add_argument("name")
+    sub.add_parser("users", help="list accounts")
+
+    args = ap.parse_args()
+    store = Store(args.data)
+
+    try:
+        if args.cmd == "adduser":
+            store.add_user(args.name, ask_password(args), args.admin, args.readonly)
+            print(f"Created {'admin ' if args.admin else ''}account '{args.name}'.")
+            return
+        if args.cmd == "passwd":
+            if not store.get_user(args.name):
+                sys.exit(f"No account called '{args.name}'.")
+            store.update_user(args.name, password=ask_password(args))
+            print("Password changed.")
+            return
+        if args.cmd == "deluser":
+            store.delete_user(args.name)
+            print(f"Deleted '{args.name}'.")
+            return
+        if args.cmd == "users":
+            for u in store.list_users():
+                flags = [f for f, on in (("admin", u["admin"]), ("read-only", u["readonly"])) if on]
+                print(u["name"], f"({', '.join(flags)})" if flags else "")
+            return
+    except StoreError as e:
+        sys.exit(str(e))
+
+    sampler = Sampler()
+    threading.Thread(target=sampler.run, daemon=True).start()
+    library = media.Library(store)
+    threading.Thread(target=library.run, daemon=True).start()
+
+    def janitor():
+        while True:
+            for share in store.all_shares():
+                files.cleanup_uploads(share["path"])
+            time.sleep(3600)
+    threading.Thread(target=janitor, daemon=True).start()
+
+    httpd = web.serve(web.App(store, sampler, library), args.host, args.port)
+    print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
+    if not media.FFMPEG:
+        print("ffmpeg not found: no thumbnails, and MKV/AVI/HEVC videos won't play in the browser.",
+              flush=True)
+    if not store.has_users():
+        print(f"No accounts yet. Create one with:  {sys.argv[0]} adduser NAME --admin", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

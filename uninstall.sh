@@ -1,0 +1,11 @@
+#!/bin/sh
+# Removes the Stratum program and service. Your files, settings and accounts are kept.
+set -e
+[ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh uninstall.sh"; exit 1; }
+systemctl disable --now stratum 2>/dev/null || true
+rm -f /etc/systemd/system/stratum.service /usr/local/bin/stratum
+rm -rf /opt/stratum
+systemctl daemon-reload
+echo "Stratum removed."
+echo "Kept: your files in /srv/stratum, settings and accounts in /var/lib/stratum, and /etc/stratum.env."
+echo "Delete those by hand if you no longer need them."

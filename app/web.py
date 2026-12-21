@@ -1,0 +1,632 @@
+"""HTTP server: serves the web app and the JSON API."""
+
+import json
+import mimetypes
+import os
+import shutil
+import subprocess
+import traceback
+import urllib.parse
+import zipfile
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import VERSION, files, media, stats
+from .files import PathError
+from .store import StoreError
+
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+STATIC = {"app.js": "application/javascript; charset=utf-8",
+          "app.css": "text/css; charset=utf-8",
+          "icon.svg": "image/svg+xml"}
+INLINE_OK = ("image/", "video/", "audio/", "text/plain", "application/pdf")
+COOKIE = "stratum_session"
+CSP_APP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+           "style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; "
+           "base-uri 'none'; form-action 'self'")
+
+for ext, mime in ((".mkv", "video/x-matroska"), (".webm", "video/webm"), (".m4a", "audio/mp4"),
+                  (".flac", "audio/flac"), (".opus", "audio/ogg"), (".vtt", "text/vtt"),
+                  (".srt", "text/plain"), (".webp", "image/webp"), (".avif", "image/avif")):
+    mimetypes.add_type(mime, ext)
+
+
+class HttpError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+        self.msg = msg
+
+
+class App:
+    def __init__(self, store, sampler, library):
+        self.store = store
+        self.sampler = sampler
+        self.library = library
+
+
+# (method, path) -> (handler name, access) ; access: "public", "user", "admin"
+ROUTES = {
+    ("GET", "/api/me"): ("me", "public"),
+    ("POST", "/api/login"): ("login", "public"),
+    ("POST", "/api/logout"): ("logout", "public"),
+    ("POST", "/api/account/password"): ("change_password", "user"),
+    ("GET", "/api/stats"): ("get_stats", "user"),
+    ("GET", "/api/shares"): ("get_shares", "user"),
+    ("GET", "/api/files/list"): ("files_list", "user"),
+    ("GET", "/api/files/search"): ("files_search", "user"),
+    ("GET", "/api/files/download"): ("files_download", "user"),
+    ("GET", "/api/files/zip"): ("files_zip", "user"),
+    ("PUT", "/api/files/upload"): ("files_upload", "user"),
+    ("GET", "/api/files/upload-status"): ("files_upload_status", "user"),
+    ("POST", "/api/files/mkdir"): ("files_mkdir", "user"),
+    ("POST", "/api/files/rename"): ("files_rename", "user"),
+    ("POST", "/api/files/delete"): ("files_delete", "user"),
+    ("GET", "/api/media/library"): ("media_library", "user"),
+    ("GET", "/api/media/info"): ("media_info", "user"),
+    ("GET", "/api/media/thumb"): ("media_thumb", "user"),
+    ("GET", "/api/media/stream"): ("media_stream", "user"),
+    ("GET", "/api/media/subtitle"): ("media_subtitle", "user"),
+    ("GET", "/api/media/progress"): ("progress_get", "user"),
+    ("POST", "/api/media/progress"): ("progress_set", "user"),
+    ("POST", "/api/media/rescan"): ("media_rescan", "admin"),
+    ("GET", "/api/admin/users"): ("admin_users", "admin"),
+    ("POST", "/api/admin/users"): ("admin_users_change", "admin"),
+    ("GET", "/api/admin/config"): ("admin_config", "admin"),
+    ("POST", "/api/admin/config"): ("admin_config_save", "admin"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Stratum/" + VERSION
+    app = None  # set by serve()
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_HEAD(self):
+        self._dispatch("HEAD")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_PUT(self):
+        self._dispatch("PUT")
+
+    # ----------------------------------------------------------- plumbing
+
+    def _dispatch(self, method):
+        self.headers_sent = False
+        self.body_read = method in ("GET", "HEAD")
+        self.head_only = method == "HEAD"
+        self.user = None
+        try:
+            url = urllib.parse.urlsplit(self.path)
+            self.q = urllib.parse.parse_qs(url.query)
+            path = url.path
+            store = self.app.store
+            store.refresh()
+            self.user = store.session_user(self._cookie())
+            if method in ("GET", "HEAD") and path in ("/", "/index.html"):
+                return self._send_static("index.html", "text/html; charset=utf-8")
+            if method in ("GET", "HEAD") and path.startswith("/static/"):
+                name = path[len("/static/"):]
+                if name in STATIC:
+                    return self._send_static(name, STATIC[name])
+                raise HttpError(404, "Not found")
+            route = ROUTES.get(("GET" if method == "HEAD" else method, path))
+            if not route:
+                raise HttpError(404, "Not found")
+            handler, access = route
+            if method not in ("GET", "HEAD") and self.headers.get("X-Stratum") != "1":
+                # Browsers can't add this header cross-site without our permission,
+                # which blocks request forgery from other websites.
+                raise HttpError(403, "Missing request header")
+            if access != "public" and not self.user:
+                raise HttpError(401, "Please sign in")
+            if access == "admin" and not self.user["admin"]:
+                raise HttpError(403, "Admins only")
+            getattr(self, handler)()
+        except (HttpError, PathError) as e:
+            self._error(e.code, e.msg)
+        except StoreError as e:
+            self._error(400, str(e))
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+        except FileNotFoundError:
+            self._error(404, "File not found")
+        except PermissionError:
+            self._error(403, "The server has no permission for that file or folder")
+        except Exception:
+            traceback.print_exc()
+            self._error(500, "Internal server error")
+
+    def _error(self, code, msg):
+        if self.headers_sent:
+            self.close_connection = True
+            return
+        if not self.body_read:
+            self.close_connection = True  # unread body would corrupt the next request
+        try:
+            self._json({"error": msg}, code)
+        except OSError:
+            self.close_connection = True
+
+    def _cookie(self):
+        c = cookies.SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie", ""))
+        except cookies.CookieError:
+            return None
+        return c[COOKIE].value if COOKIE in c else None
+
+    def _start(self, code, ctype, length=None, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        else:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.headers_sent = True
+
+    def _json(self, obj, code=200, extra=None):
+        data = json.dumps(obj).encode()
+        h = {"Cache-Control": "no-store"}
+        h.update(extra or {})
+        self._start(code, "application/json", len(data), h)
+        if not self.head_only:
+            self.wfile.write(data)
+
+    def _body_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 1024 * 1024:
+            raise HttpError(413, "Request too large")
+        raw = self.rfile.read(length) if length else b""
+        self.body_read = True
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            raise HttpError(400, "Bad JSON")
+        if not isinstance(data, dict):
+            raise HttpError(400, "Bad JSON")
+        return data
+
+    def _arg(self, name, default=None, required=True):
+        vals = self.q.get(name)
+        if not vals:
+            if required and default is None:
+                raise HttpError(400, f"Missing parameter: {name}")
+            return default
+        return vals[0]
+
+    def _share(self, name, write=False):
+        share = self.app.store.get_share(self.user, name)
+        if not share:
+            raise HttpError(404, "No such share")
+        if write and not self.app.store.can_write(self.user, share):
+            raise HttpError(403, "You can't change files in this share")
+        if not os.path.isdir(share["path"]):
+            raise HttpError(404, f"The folder for share '{share['name']}' is missing")
+        return share
+
+    def _target(self, write=False):
+        share = self._share(self._arg("share"), write)
+        return share, files.resolve(share["path"], self._arg("path", ""))
+
+    def _send_static(self, name, ctype):
+        with open(os.path.join(STATIC_DIR, "index.html" if name == "index.html" else name),
+                  "rb") as f:
+            data = f.read()
+        self._start(200, ctype, len(data),
+                    {"Content-Security-Policy": CSP_APP, "Cache-Control": "no-cache"})
+        if not self.head_only:
+            self.wfile.write(data)
+
+    def _send_file(self, path, download=False, ctype=None):
+        """Send a file with HTTP Range support, so videos can seek and downloads resume."""
+        if os.path.isdir(path):
+            raise HttpError(400, "That is a folder")
+        size = os.path.getsize(path)
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes=") and size > 0:
+            first, _, last = rng[6:].split(",")[0].strip().partition("-")
+            try:
+                if first == "":
+                    start = max(size - int(last), 0)
+                else:
+                    start = int(first)
+                    end = min(int(last), size - 1) if last else size - 1
+            except ValueError:
+                start, end = size, 0
+            if start > end or start >= size:
+                self._start(416, "text/plain", 0, {"Content-Range": f"bytes */{size}"})
+                return
+            code = 206
+        name = os.path.basename(path)
+        inline = not download and ctype.startswith(INLINE_OK)
+        disp = "inline" if inline else "attachment"
+        quoted = urllib.parse.quote(name)
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Disposition": f"{disp}; filename*=UTF-8''{quoted}",
+            # Files from users must never run scripts in our origin (e.g. an uploaded .svg/.html)
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; "
+                                       "media-src 'self'; style-src 'unsafe-inline'",
+            "Cache-Control": "private, max-age=3600",
+        }
+        if code == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = end - start + 1 if size else 0
+        self._start(code, ctype, length, headers)
+        if self.head_only or length == 0:
+            return
+        with open(path, "rb") as f:
+            self.wfile.flush()
+            try:
+                self.connection.sendfile(f, start, length)
+            except (AttributeError, OSError) as e:
+                if isinstance(e, (BrokenPipeError, ConnectionResetError)):
+                    raise
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(256 * 1024, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+    # ---------------------------------------------------------- account
+
+    def me(self):
+        store = self.app.store
+        if not self.user:
+            return self._json({"user": None, "setup_needed": not store.has_users()})
+        self._json({"user": self.user, "version": VERSION, "ffmpeg": bool(media.FFMPEG)})
+
+    def login(self):
+        store = self.app.store
+        body = self._body_json()
+        ip = self.client_address[0]
+        if not store.login_allowed(ip):
+            raise HttpError(429, "Too many failed sign-ins. Wait 5 minutes and try again.")
+        name = str(body.get("username", "")).strip()
+        if not store.verify(name, str(body.get("password", ""))):
+            store.login_failed(ip)
+            raise HttpError(401, "Wrong username or password")
+        token = store.create_session(name)
+        cookie = (f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                  f"Max-Age={30 * 86400}")
+        if self.headers.get("X-Forwarded-Proto") == "https":
+            cookie += "; Secure"
+        self._json({"user": store.get_user(name)}, extra={"Set-Cookie": cookie})
+
+    def logout(self):
+        self._body_json()
+        self.app.store.end_session(self._cookie())
+        self._json({"ok": True},
+                   extra={"Set-Cookie": f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+
+    def change_password(self):
+        store = self.app.store
+        body = self._body_json()
+        if not store.verify(self.user["name"], str(body.get("old", ""))):
+            raise HttpError(400, "Your current password is wrong")
+        store.update_user(self.user["name"], password=str(body.get("new", "")))
+        # changing the password signs out every browser; sign this one back in
+        token = store.create_session(self.user["name"])
+        self._json({"ok": True}, extra={"Set-Cookie": f"{COOKIE}={token}; Path=/; HttpOnly; "
+                                                      f"SameSite=Strict; Max-Age={30 * 86400}"})
+
+    # ------------------------------------------------------------ stats
+
+    def get_stats(self):
+        store = self.app.store
+        self._json(stats.collect(self.app.sampler, store.services(), store.shares_for(self.user)))
+
+    def get_shares(self):
+        store = self.app.store
+        out = []
+        for s in store.shares_for(self.user):
+            item = {"name": s["name"], "media": s.get("media", False),
+                    "writable": store.can_write(self.user, s),
+                    "missing": not os.path.isdir(s["path"])}
+            if not item["missing"]:
+                u = shutil.disk_usage(s["path"])
+                item.update(total=u.total, used=u.used, free=u.free)
+            out.append(item)
+        self._json({"shares": out})
+
+    # ------------------------------------------------------------ files
+
+    def files_list(self):
+        share, path = self._target()
+        if not os.path.isdir(path):
+            raise HttpError(404, "Folder not found")
+        self._json({"share": share["name"], "path": files.rel_of(share["path"], path),
+                    "writable": self.app.store.can_write(self.user, share),
+                    "entries": files.listdir(path)})
+
+    def files_search(self):
+        share, path = self._target()
+        q = self._arg("q").strip()
+        if len(q) < 2:
+            raise HttpError(400, "Type at least 2 characters")
+        self._json({"results": files.search(share["path"], path, q)})
+
+    def files_download(self):
+        _, path = self._target()
+        self._send_file(path, download=self._arg("inline", "", False) != "1")
+
+    def files_zip(self):
+        share = self._share(self._arg("share"))
+        paths = [files.resolve(share["path"], p) for p in self.q.get("p", [])]
+        if not paths:
+            raise HttpError(400, "Nothing selected")
+        base = os.path.realpath(share["path"])
+        name = (os.path.basename(paths[0]) if len(paths) == 1 else share["name"]) or share["name"]
+        parent = os.path.dirname(paths[0]) if len(paths) == 1 else os.path.commonpath(paths)
+        if len(paths) > 1 and parent in paths:
+            parent = os.path.dirname(parent)
+        if not parent.startswith(base):
+            parent = base
+        self._start(200, "application/zip", None, {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}.zip",
+            "Cache-Control": "no-store"})
+        if self.head_only:
+            return
+        with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+            for p in paths:
+                for f in files.walk_files(p):
+                    real = os.path.realpath(f)
+                    if real.startswith(base + os.sep) and os.path.isfile(real):
+                        z.write(real, os.path.relpath(f, parent))
+
+    def files_upload(self):
+        share, folder = self._target(write=True)
+        if not os.path.isdir(folder):
+            raise HttpError(404, "Folder not found")
+        length = int(self.headers.get("Content-Length") or -1)
+        if length < 0:
+            raise HttpError(411, "Missing Content-Length")
+        rel_folder = files.rel_of(share["path"], folder)
+        if self._arg("total", "", False) == "":
+            # whole file in one request
+            rel = files.receive_upload(share["path"], rel_folder, self._arg("name"), self.rfile, length)
+            result = {"path": rel, "done": True}
+        else:
+            # one piece of a resumable upload
+            try:
+                total, offset = int(self._arg("total")), int(self._arg("offset", "0", False))
+            except ValueError:
+                raise HttpError(400, "Bad upload range")
+            result = files.receive_chunk(share["path"], rel_folder, self._arg("name"), self.user["name"],
+                                         total, offset, self.rfile, length)
+        self.body_read = True
+        self._json(result)
+        if result.get("done") and share.get("media"):
+            self.app.library.rescan()
+
+    def files_upload_status(self):
+        share, folder = self._target(write=True)
+        try:
+            total = int(self._arg("total"))
+        except ValueError:
+            raise HttpError(400, "Bad size")
+        self._json({"received": files.upload_status(share["path"], files.rel_of(share["path"], folder),
+                                                    self._arg("name"), self.user["name"], total)})
+
+    def files_mkdir(self):
+        b = self._body_json()
+        share = self._share(b.get("share"), write=True)
+        parent = files.resolve(share["path"], b.get("path", ""))
+        target = os.path.join(parent, files.check_name(b.get("name")))
+        files.resolve(share["path"], files.rel_of(share["path"], target))
+        if os.path.lexists(target):
+            raise HttpError(409, "Something with that name already exists")
+        os.mkdir(target)
+        self._json({"ok": True})
+
+    def files_rename(self):
+        b = self._body_json()
+        share = self._share(b.get("share"), write=True)
+        src = files.resolve(share["path"], b.get("path", ""))
+        if src == os.path.realpath(share["path"]):
+            raise HttpError(400, "You can't rename the share itself")
+        dest = os.path.join(os.path.dirname(src), files.check_name(b.get("name")))
+        if os.path.lexists(dest):
+            raise HttpError(409, "Something with that name already exists")
+        os.rename(src, dest)
+        self._json({"ok": True})
+        if share.get("media"):
+            self.app.library.rescan()
+
+    def files_delete(self):
+        b = self._body_json()
+        share = self._share(b.get("share"), write=True)
+        base = os.path.realpath(share["path"])
+        paths = b.get("paths") or []
+        if not isinstance(paths, list) or not paths:
+            raise HttpError(400, "Nothing selected")
+        targets = []
+        for p in paths:
+            # resolve the parent, keep the final name: deleting a symlink removes the link only
+            rel = str(p).replace("\\", "/").strip("/")
+            parent = files.resolve(base, os.path.dirname(rel))
+            t = os.path.join(parent, files.check_name(os.path.basename(rel)))
+            if t == base or not os.path.lexists(t):
+                raise HttpError(400, f"Can't delete {p}")
+            targets.append(t)
+        for t in targets:
+            files.delete(t)
+        self._json({"deleted": len(targets)})
+        if share.get("media"):
+            self.app.library.rescan()
+
+    # ------------------------------------------------------------ media
+
+    def media_library(self):
+        k = self._arg("kind")
+        if k not in ("video", "audio", "image"):
+            raise HttpError(400, "Unknown kind")
+        lib = self.app.library
+        self._json({"items": lib.get(k, self.app.store.shares_for(self.user)),
+                    "scanning": lib.scanning, "scanned_at": lib.scanned_at})
+
+    def media_info(self):
+        share, path = self._target()
+        k = media.kind(path)
+        info = media.probe(path) if k in ("video", "audio") else None
+        rel = files.rel_of(share["path"], path)
+        prog = next((p for p in self.app.store.get_progress(self.user["name"])
+                     if p["share"] == share["name"] and p["path"] == rel), None)
+        folder = os.path.dirname(rel)
+        subs = [{"label": s["label"], "path": f"{folder}/{s['file']}".lstrip("/")}
+                for s in media.find_subtitles(path)] if k == "video" else []
+        self._json({"name": os.path.basename(path), "kind": k, "size": os.path.getsize(path),
+                    "duration": (info or {}).get("duration"),
+                    "vcodec": (info or {}).get("vcodec"), "acodec": (info or {}).get("acodec"),
+                    "width": (info or {}).get("width"), "height": (info or {}).get("height"),
+                    "native": media.is_native(path, k, info),
+                    "can_transcode": bool(media.FFMPEG), "subtitles": subs, "progress": prog})
+
+    def media_thumb(self):
+        _, path = self._target()
+        k = media.kind(path)
+        if k not in ("video", "image"):
+            raise HttpError(400, "No thumbnail for this file")
+        thumb = media.thumbnail(path, k, self.app.store.cache_dir)
+        if thumb:
+            return self._send_file(thumb, ctype="image/jpeg")
+        if k == "image" and os.path.splitext(path)[1].lower() in media.NATIVE_IMAGE_EXT:
+            return self._send_file(path)
+        raise HttpError(404, "No thumbnail")
+
+    def media_stream(self):
+        """Convert on the fly with ffmpeg for formats browsers can't play."""
+        if not media.FFMPEG:
+            raise HttpError(501, "Install ffmpeg on the server to play this format")
+        _, path = self._target()
+        k = media.kind(path)
+        if k not in ("video", "audio"):
+            raise HttpError(400, "Not a video or audio file")
+        try:
+            start = max(float(self._arg("t", "0", False)), 0.0)
+        except ValueError:
+            start = 0.0
+        if not media.transcode_slots.acquire(blocking=False):
+            raise HttpError(503, "The server is busy converting other videos. Try again soon.")
+        proc = None
+        try:
+            cmd, ctype = media.transcode_command(path, k, start, media.probe(path))
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self._start(200, ctype, None, {"Cache-Control": "no-store"})
+            if self.head_only:
+                return
+            while True:
+                chunk = proc.stdout.read(256 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        finally:
+            if proc:
+                proc.kill()
+                proc.wait()
+            media.transcode_slots.release()
+
+    def media_subtitle(self):
+        _, path = self._target()
+        if os.path.splitext(path)[1].lower() not in media.SUBS:
+            raise HttpError(400, "Not a subtitle file")
+        if os.path.getsize(path) > 5 * 1024 * 1024:
+            raise HttpError(413, "Subtitle file too large")
+        with open(path, "rb") as f:
+            raw = f.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+        try:
+            shift = float(self._arg("shift", "0", False))
+        except ValueError:
+            shift = 0.0
+        data = media.to_vtt(text, shift).encode()
+        self._start(200, "text/vtt; charset=utf-8", len(data), {"Cache-Control": "no-store"})
+        if not self.head_only:
+            self.wfile.write(data)
+
+    def progress_get(self):
+        self._json({"items": self.app.store.get_progress(self.user["name"])})
+
+    def progress_set(self):
+        b = self._body_json()
+        share = self._share(b.get("share"))
+        rel = files.rel_of(share["path"], files.resolve(share["path"], b.get("path", "")))
+        try:
+            pos, dur = float(b.get("pos", 0)), float(b.get("dur", 0))
+        except (TypeError, ValueError):
+            raise HttpError(400, "Bad position")
+        self.app.store.set_progress(self.user["name"], share["name"], rel, pos, dur,
+                                    os.path.basename(rel))
+        self._json({"ok": True})
+
+    def media_rescan(self):
+        self._body_json()
+        self.app.library.rescan()
+        self._json({"ok": True})
+
+    # ------------------------------------------------------------ admin
+
+    def admin_users(self):
+        self._json({"users": self.app.store.list_users()})
+
+    def admin_users_change(self):
+        store = self.app.store
+        b = self._body_json()
+        action, name = b.get("action"), str(b.get("username", "")).strip()
+        if action == "add":
+            store.add_user(name, str(b.get("password", "")), bool(b.get("admin")),
+                           bool(b.get("readonly")))
+        elif action == "update":
+            if name == self.user["name"] and b.get("admin") is False:
+                raise HttpError(400, "You can't remove your own admin rights")
+            store.update_user(name, admin=b.get("admin"), readonly=b.get("readonly"),
+                              password=b.get("password"))
+        elif action == "delete":
+            if name == self.user["name"]:
+                raise HttpError(400, "You can't delete your own account")
+            store.delete_user(name)
+        else:
+            raise HttpError(400, "Unknown action")
+        self._json({"users": store.list_users()})
+
+    def admin_config(self):
+        store = self.app.store
+        self._json({"shares": store.all_shares(), "services": store.services(),
+                    "ffmpeg": media.FFMPEG, "data_dir": store.dir,
+                    "users": [u["name"] for u in store.list_users()]})
+
+    def admin_config_save(self):
+        b = self._body_json()
+        self.app.store.set_config(b.get("shares") or [], b.get("services") or [])
+        self.app.library.rescan()
+        self.admin_config()
+
+
+def serve(app, host, port):
+    Handler.app = app
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    return httpd

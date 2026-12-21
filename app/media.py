@@ -1,0 +1,293 @@
+"""Media library: scanning shares, thumbnails, format detection, ffmpeg conversion, subtitles."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+VIDEO = {".mp4", ".m4v", ".webm", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".flv",
+         ".mpg", ".mpeg", ".3gp", ".ogv"}
+AUDIO = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".wav", ".wma", ".alac",
+         ".aiff", ".ape"}
+IMAGE = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".heic", ".tif", ".tiff"}
+SUBS = {".srt", ".vtt"}
+
+NATIVE_VIDEO_EXT = {".mp4", ".m4v", ".webm"}
+NATIVE_VCODEC = {"h264", "vp8", "vp9", "av1"}
+NATIVE_ACODEC = {"aac", "mp3", "opus", "vorbis", "flac", None}
+NATIVE_AUDIO_EXT = {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac"}
+NATIVE_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif"}
+COVER_NAMES = ("cover", "folder", "front", "album")
+
+FFMPEG = shutil.which("ffmpeg")
+FFPROBE = shutil.which("ffprobe")
+
+
+def kind(name):
+    ext = os.path.splitext(name)[1].lower()
+    if ext in VIDEO:
+        return "video"
+    if ext in AUDIO:
+        return "audio"
+    if ext in IMAGE:
+        return "image"
+    if ext in SUBS:
+        return "subtitle"
+    return "file"
+
+
+class Library:
+    """Index of media files in shares marked as media. Rebuilt in the background."""
+
+    def __init__(self, store, interval=900):
+        self.store = store
+        self.interval = interval
+        self.items = []
+        self.scanned_at = 0
+        self.scanning = False
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+
+    def run(self):
+        while True:
+            self.scan()
+            self.wake.wait(self.interval)
+            self.wake.clear()
+
+    def rescan(self):
+        self.wake.set()
+
+    def scan(self):
+        self.scanning = True
+        items = []
+        try:
+            for share in self.store.all_shares():
+                if share.get("media"):
+                    items.extend(self._scan_share(share))
+        finally:
+            with self.lock:
+                self.items = items
+                self.scanned_at = int(time.time())
+                self.scanning = False
+
+    @staticmethod
+    def _scan_share(share):
+        base = os.path.realpath(share["path"])
+        found = []
+        for root, dirs, fnames in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            folder = os.path.relpath(root, base)
+            folder = "" if folder == "." else folder.replace(os.sep, "/")
+            cover = None
+            for f in fnames:
+                stem, ext = os.path.splitext(f)
+                if ext.lower() in IMAGE and stem.lower() in COVER_NAMES:
+                    cover = f"{folder}/{f}".lstrip("/")
+                    break
+            for f in sorted(fnames):
+                k = kind(f)
+                if k not in ("video", "audio", "image") or f.startswith("."):
+                    continue
+                if k == "image" and cover and f"{folder}/{f}".lstrip("/") == cover:
+                    continue  # album art, not a photo
+                try:
+                    st = os.stat(os.path.join(root, f))
+                except OSError:
+                    continue
+                item = {"kind": k, "share": share["name"], "path": f"{folder}/{f}".lstrip("/"),
+                        "name": f, "folder": folder, "size": st.st_size, "mtime": int(st.st_mtime)}
+                if k == "audio" and cover:
+                    item["cover"] = cover
+                found.append(item)
+        return found
+
+    def get(self, kind_, shares):
+        allowed = {s["name"] for s in shares}
+        with self.lock:
+            return [i for i in self.items if i["kind"] == kind_ and i["share"] in allowed]
+
+
+# ------------------------------------------------------------------- probing
+
+_probe_cache = {}
+_probe_lock = threading.Lock()
+
+
+def probe(path):
+    if not FFPROBE:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    with _probe_lock:
+        if key in _probe_cache:
+            return _probe_cache[key]
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format",
+                            "-show_streams", path], capture_output=True, timeout=20)
+        data = json.loads(r.stdout or b"{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    streams = data.get("streams", [])
+    v = next((s for s in streams if s.get("codec_type") == "video"
+              and not s.get("disposition", {}).get("attached_pic")), None)
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    try:
+        duration = float(data.get("format", {}).get("duration") or 0)
+    except ValueError:
+        duration = 0.0
+    info = {"duration": duration,
+            "vcodec": v.get("codec_name") if v else None,
+            "pix_fmt": v.get("pix_fmt") if v else None,
+            "width": v.get("width") if v else None,
+            "height": v.get("height") if v else None,
+            "acodec": a.get("codec_name") if a else None}
+    with _probe_lock:
+        if len(_probe_cache) > 5000:
+            _probe_cache.clear()
+        _probe_cache[key] = info
+    return info
+
+
+def is_native(path, k, info):
+    ext = os.path.splitext(path)[1].lower()
+    if k == "audio":
+        return ext in NATIVE_AUDIO_EXT
+    if k == "video":
+        if ext not in NATIVE_VIDEO_EXT:
+            return False
+        if info is None:
+            return True  # no ffprobe: trust the extension
+        return (info["vcodec"] in NATIVE_VCODEC and info["acodec"] in NATIVE_ACODEC
+                and info.get("pix_fmt") in (None, "yuv420p", "yuvj420p"))
+    return True
+
+
+# ------------------------------------------------------------- thumbnails
+
+_thumb_slots = threading.Semaphore(2)
+
+
+def thumbnail(path, k, cache_dir):
+    """Return a cached JPEG thumbnail path, or None if one can't be made."""
+    if not FFMPEG:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = hashlib.sha1(f"{path}\n{st.st_mtime_ns}\n{st.st_size}".encode()).hexdigest()
+    out = os.path.join(cache_dir, "thumbs", key[:2], key + ".jpg")
+    if os.path.exists(out):
+        return out if os.path.getsize(out) > 0 else None
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + ".tmp.jpg"
+    with _thumb_slots:
+        if os.path.exists(out):
+            return out if os.path.getsize(out) > 0 else None
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y"]
+        if k == "video":
+            info = probe(path) or {}
+            seek = min(max((info.get("duration") or 0) * 0.1, 0), 120)
+            cmd += ["-ss", f"{seek:.1f}"]
+        cmd += ["-i", path, "-frames:v", "1", "-vf",
+                "scale=480:480:force_original_aspect_ratio=decrease", "-q:v", "4", tmp]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, out)
+            return out
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        open(out, "wb").close()  # remember the failure so we don't retry every request
+        return None
+
+
+# -------------------------------------------------------------- conversion
+
+transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES", "3")))
+
+
+def transcode_command(path, k, start, info):
+    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.2f}"]
+    cmd += ["-i", path]
+    if k == "audio":
+        return cmd + ["-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-q:a", "2",
+                      "-f", "mp3", "pipe:1"], "audio/mpeg"
+    info = info or {}
+    cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
+    if info.get("vcodec") == "h264" and info.get("pix_fmt") in ("yuv420p", "yuvj420p"):
+        cmd += ["-c:v", "copy"]  # only the container changes: very cheap
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                "-vf", "scale='min(1920,iw)':-2"]
+    cmd += ["-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+    return cmd, "video/mp4"
+
+
+# --------------------------------------------------------------- subtitles
+
+def find_subtitles(video_path):
+    folder = os.path.dirname(video_path)
+    stem = os.path.splitext(os.path.basename(video_path))[0]
+    out = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for n in names:
+        s, ext = os.path.splitext(n)
+        if ext.lower() in SUBS and (s == stem or s.startswith(stem + ".")):
+            label = s[len(stem):].strip(".") or "Subtitles"
+            out.append({"label": label, "file": n})
+    return out
+
+
+_TS = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{3})")
+
+
+def _secs(m):
+    h, mi, s, ms = m.groups()
+    return int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000
+
+
+def _fmt(t):
+    t = max(t, 0)
+    h, rem = divmod(t, 3600)
+    m, s = divmod(rem, 60)
+    return f"{int(h):02}:{int(m):02}:{s:06.3f}"
+
+
+def to_vtt(text, shift=0.0):
+    """Convert SRT or VTT text to WebVTT, moving every cue `shift` seconds earlier."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    blocks = re.split(r"\n{2,}", text.strip())
+    out = ["WEBVTT", ""]
+    for block in blocks:
+        lines = block.split("\n")
+        idx = next((i for i, l in enumerate(lines) if "-->" in l), None)
+        if idx is None:
+            continue
+        left, _, right = lines[idx].partition("-->")
+        a, b = _TS.search(left), _TS.search(right)
+        if not a or not b:
+            continue
+        start, end = _secs(a) - shift, _secs(b) - shift
+        if end <= 0:
+            continue
+        cue = lines[idx + 1:]
+        out += [f"{_fmt(start)} --> {_fmt(end)}"] + cue + [""]
+    return "\n".join(out)

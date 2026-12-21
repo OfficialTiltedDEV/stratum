@@ -1,0 +1,109 @@
+#!/bin/sh
+# Installs Stratum as a system service.  Run with:  sudo sh install.sh
+set -e
+[ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh install.sh"; exit 1; }
+command -v python3 >/dev/null || { echo "python3 is required. Install it with your package manager first."; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { echo "Python 3.8 or newer is required."; exit 1; }
+command -v systemctl >/dev/null || { echo "systemd not found. Run 'python3 stratum.py' directly instead."; exit 1; }
+
+SRC=$(cd "$(dirname "$0")" && pwd)
+STORAGE=${STRATUM_STORAGE:-/srv/stratum}
+
+pkg_install() {
+  if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -y "$@"
+  elif command -v dnf >/dev/null; then dnf install -y "$@"
+  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed "$@"
+  elif command -v zypper >/dev/null; then zypper --non-interactive install "$@"
+  elif command -v apk >/dev/null; then apk add "$@"
+  else return 1; fi
+}
+
+echo "==> Creating service account 'stratum'"
+if ! id stratum >/dev/null 2>&1; then
+  NOLOGIN=$(command -v nologin || echo /bin/false)
+  useradd --system --home-dir /var/lib/stratum --shell "$NOLOGIN" stratum
+fi
+
+echo "==> Installing program to /opt/stratum"
+rm -rf /opt/stratum.new
+mkdir -p /opt/stratum.new
+cp -r "$SRC/stratum.py" "$SRC/app" /opt/stratum.new/
+for f in setup-network-share.sh uninstall.sh stratum.service README.md; do
+  if [ -f "$SRC/$f" ]; then cp "$SRC/$f" /opt/stratum.new/; fi
+done
+find /opt/stratum.new -name __pycache__ -prune -exec rm -rf {} +
+rm -rf /opt/stratum && mv /opt/stratum.new /opt/stratum
+chmod -R a+rX /opt/stratum
+
+echo "==> Preparing storage in $STORAGE"
+for d in Files Media Media/Movies Media/TV Media/Music Media/Photos; do
+  [ -d "$STORAGE/$d" ] || { mkdir -p "$STORAGE/$d"; chown stratum:stratum "$STORAGE/$d"; }
+done
+chown stratum:stratum "$STORAGE"
+
+install -d -o stratum -g stratum -m 0700 /var/lib/stratum
+if [ ! -f /var/lib/stratum/config.json ]; then
+  cat > /var/lib/stratum/config.json <<CFG
+{
+  "shares": [
+    {"name": "Files", "path": "$STORAGE/Files", "readonly": false, "media": false, "allow": []},
+    {"name": "Media", "path": "$STORAGE/Media", "readonly": false, "media": true, "allow": []}
+  ],
+  "services": []
+}
+CFG
+  chown stratum:stratum /var/lib/stratum/config.json
+  chmod 0600 /var/lib/stratum/config.json
+fi
+
+if [ ! -f /etc/stratum.env ]; then
+  cat > /etc/stratum.env <<'ENV'
+# Stratum settings. After editing:  sudo systemctl restart stratum
+STRATUM_PORT=8088
+#STRATUM_HOST=0.0.0.0
+# How many videos can be converted at the same time (each uses a lot of CPU):
+#STRATUM_MAX_TRANSCODES=3
+ENV
+fi
+
+echo "==> Installing the 'stratum' command"
+cat > /usr/local/bin/stratum <<'CMD'
+#!/bin/sh
+# Manage Stratum accounts, e.g.:  sudo stratum adduser alice --admin
+if [ "$(id -u)" -ne 0 ]; then echo "Run with sudo:  sudo stratum $*"; exit 1; fi
+cd /
+exec runuser -u stratum -- env STRATUM_DATA=/var/lib/stratum python3 /opt/stratum/stratum.py "$@"
+CMD
+chmod 0755 /usr/local/bin/stratum
+
+if ! command -v ffmpeg >/dev/null; then
+  echo
+  echo "ffmpeg is not installed. It adds thumbnails and lets MKV/AVI/HEVC videos play in the browser."
+  printf "Install ffmpeg now? [Y/n] "
+  read -r ans </dev/tty || ans=n
+  case "$ans" in
+    n*|N*) echo "Skipped. You can install it later; then run: sudo systemctl restart stratum" ;;
+    *) pkg_install ffmpeg || echo "Couldn't install ffmpeg automatically (on Fedora it's in RPM Fusion). Install it by hand later." ;;
+  esac
+fi
+
+install -m 0644 /opt/stratum/stratum.service /etc/systemd/system/stratum.service
+systemctl daemon-reload
+systemctl enable stratum >/dev/null 2>&1
+systemctl restart stratum
+
+if [ -z "$(stratum users 2>/dev/null)" ]; then
+  echo
+  echo "==> Create the first admin account"
+  printf "Username: "
+  read -r NAME </dev/tty
+  stratum adduser "$NAME" --admin </dev/tty
+fi
+
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+PORT=$(grep -E '^STRATUM_PORT=' /etc/stratum.env | cut -d= -f2)
+echo
+echo "Stratum is running:  http://${IP:-this-server}:${PORT:-8088}"
+echo "Storage:              $STORAGE  (Files and Media shares)"
+echo "Manage accounts:      sudo stratum adduser NAME [--admin] | passwd NAME | deluser NAME | users"
+printf '%s\n' 'Network drive:        sudo sh /opt/stratum/setup-network-share.sh   (then \\SERVER-IP\Media from Windows)'
