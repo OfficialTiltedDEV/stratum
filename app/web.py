@@ -117,6 +117,9 @@ ROUTES = {
     ("POST", "/api/admin/action"): ("admin_action", "admin"),
     ("GET", "/api/fans"): ("fans_get", "user"),
     ("POST", "/api/admin/fans"): ("fans_save", "admin"),
+    ("GET", "/api/lights"): ("lights_get", "user"),
+    ("POST", "/api/admin/lights"): ("lights_save", "admin"),
+    ("POST", "/api/admin/lights/test"): ("lights_test", "admin"),
     ("GET", "/api/admin/storage"): ("storage_get", "admin"),
     ("POST", "/api/admin/storage"): ("storage_request", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
@@ -774,6 +777,35 @@ class Handler(BaseHTTPRequestHandler):
             self.app.store.config.save()
         print(f"fans: admin '{self.user['name']}' changed fan settings: {clean}", flush=True)
         self.fans_get()
+
+    # ---------------------------------------------------- status light
+
+    def lights_get(self):
+        from . import lights
+        state, testing = self.app.lights.current() if getattr(self.app, "lights", None) else ("ok", False)
+        self._json({"settings": lights.settings(self.app.store), "status": lights.status(self.app.store.dir),
+                    "state": state, "testing": testing})
+
+    def lights_save(self):
+        from . import lights
+        b = self._body_json()
+        night = b.get("night", "dim")
+        if night not in lights.NIGHT_MODES:
+            raise HttpError(400, "unknown movie night setting")
+        with self.app.store.lock:
+            self.app.store.config.data["lights"] = {"enabled": bool(b.get("enabled", True)), "night": night}
+            self.app.store.config.save()
+        if getattr(self.app, "lights", None):
+            self.app.lights.publish()
+        self.lights_get()
+
+    def lights_test(self):
+        from . import lights
+        state = self._body_json().get("state")
+        if state not in lights.TEST_STATES or not getattr(self.app, "lights", None):
+            raise HttpError(400, "unknown state")
+        self.app.lights.set_test(state, 15)
+        self.lights_get()
 
     # ---------------------------------------------------- disks
 

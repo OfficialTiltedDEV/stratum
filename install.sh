@@ -109,6 +109,10 @@ fi
 command -v sfdisk >/dev/null 2>&1 || [ -x /usr/sbin/sfdisk ] || pkg_install fdisk || pkg_install util-linux || true
 command -v mkfs.ext4 >/dev/null 2>&1 || [ -x /usr/sbin/mkfs.ext4 ] || pkg_install e2fsprogs || true
 
+echo "==> Status light support (liquidctl, for coolers like the Corsair H80i GT)"
+python3 -c "import liquidctl" 2>/dev/null || pkg_install liquidctl ||
+  echo "Couldn't install liquidctl; the status light will be unavailable."
+
 echo "==> Disk health monitoring (smartmontools)"
 command -v smartctl >/dev/null 2>&1 || [ -x /usr/sbin/smartctl ] || pkg_install smartmontools ||
   echo "Couldn't install smartmontools; disk health will show as unavailable."
@@ -144,15 +148,18 @@ else
 fi
 
 install -m 0644 /opt/stratum/stratum.service /etc/systemd/system/stratum.service
-for u in stratum-collect.service stratum-collect.timer stratum-actions.path stratum-actions.service stratum-watch.service stratum-fans.service; do
+for u in stratum-collect.service stratum-collect.timer stratum-actions.path stratum-actions.service stratum-watch.service stratum-fans.service stratum-lights.service; do
   install -m 0644 "/opt/stratum/systemd/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable stratum >/dev/null 2>&1
-systemctl enable --now stratum-collect.timer stratum-actions.path stratum-watch.service stratum-fans.service >/dev/null 2>&1
+systemctl enable --now stratum-collect.timer stratum-actions.path stratum-watch.service stratum-fans.service stratum-lights.service >/dev/null 2>&1
 systemctl restart stratum-fans.service >/dev/null 2>&1 || true
+systemctl restart stratum-lights.service >/dev/null 2>&1 || true
 systemctl restart stratum-watch.service >/dev/null 2>&1 || true
 systemctl restart stratum
+# check the disks now, so a fix to disk health shows right away instead of within 30 minutes
+systemctl start --no-block stratum-collect.service >/dev/null 2>&1 || true
 systemctl start --no-block stratum-collect.service
 
 if [ -z "$(stratum users 2>/dev/null)" ]; then

@@ -1,0 +1,19 @@
+[Unit]
+Description=Stratum: status light (CPU cooler LED: green breathing = fine, yellow = warning, flashing red = critical)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py --data /var/lib/stratum lights
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/stratum
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

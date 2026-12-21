@@ -107,10 +107,12 @@ def _disk_summary(d):
         fail.append("SMART overall health check FAILED")
     if nv and nv.get("critical_warning"):
         fail.append("NVMe critical warning")
-    for key, label in (("reallocated", "reallocated sectors"), ("pending", "sectors waiting to be reallocated"),
-                       ("uncorrectable", "uncorrectable sectors"), ("media_errors", "media errors")):
+    for key, one, many in (("reallocated", "bad sector replaced", "bad sectors replaced"),
+                           ("pending", "sector waiting to be replaced", "sectors waiting to be replaced"),
+                           ("uncorrectable", "unreadable sector", "unreadable sectors"),
+                           ("media_errors", "media error", "media errors")):
         if isinstance(out[key], int) and out[key] > 0:
-            warn.append(f"{out[key]} {label}")
+            warn.append(f"{out[key]} {one if out[key] == 1 else many}")
     if isinstance(out["life_left"], int) and out["life_left"] <= 10:
         warn.append(f"only {out['life_left']}% of its rated life left")
     hot = 55 if out["type"] == "hdd" else 70

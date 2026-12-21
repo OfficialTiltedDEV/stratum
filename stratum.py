@@ -69,11 +69,16 @@ def main():
     sub.add_parser("actions", help="(root) run actions requested from the web page")
     sub.add_parser("watch", help="(root) notice playback through the network drive and TV media server")
     sub.add_parser("fans", help="(root) apply the fan settings chosen in the web page")
+    sub.add_parser("lights", help="(root) show the server's status on the CPU cooler's light")
 
     args = ap.parse_args()
     if args.cmd == "fans":
         from app import fans
         fans.Controller(args.data).run()
+        return
+    if args.cmd == "lights":
+        from app import lights
+        lights.Light(args.data).run()
         return
     if args.cmd == "watch":
         from app import watcher
@@ -138,6 +143,9 @@ def main():
     meta = Meta(store, library, paused=now.is_movie_night)
     threading.Thread(target=meta.run, daemon=True).start()
     app = web.App(store, sampler, library, alerts, energy, devices, now, hls)
+    from app import lights
+    app.lights = lights.Publisher(store, alerts, now)
+    threading.Thread(target=app.lights.run, daemon=True).start()
     app.meta = meta
     now.external_source = lambda: web.external_playing(app)
     httpd = web.serve(app, args.host, args.port)

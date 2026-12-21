@@ -355,12 +355,12 @@ function viewDashboard() {
       return;
     }
     const sm = h.smart || {};
-    $('#d-smart').innerHTML = sm.disks && sm.disks.length ? `<table class="tbl"><tr><th>disk</th><th>status</th><th>life left</th><th>temp</th><th>powered on</th></tr>${sm.disks.map(d => `<tr>
-       <td><b>${esc(d.model)}</b><div class="sub">${esc(d.device)} · ${esc(d.type)}${d.capacity ? ' · ' + bytes(d.capacity) : ''}</div></td>
-       <td><span class="pill ${d.status === 'ok' ? 'good' : d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : ''}">${d.status === 'ok' ? 'healthy' : d.status === 'fail' ? 'failing' : d.status}</span>
-         ${d.reasons.length ? `<div class="sub" style="margin-top:4px">${esc(d.reasons.join('; '))}</div>` : ''}</td>
-       <td class="mono">${d.life_left != null ? d.life_left + '%' : '—'}</td><td class="mono">${d.temp != null ? d.temp + '°C' : '—'}</td>
-       <td class="mono">${d.hours != null ? Math.round(d.hours / 24) + ' days' : '—'}</td></tr>`).join('')}</table>
+    // one row per disk: name and status on top, the numbers below; fits a phone as well as a monitor
+    $('#d-smart').innerHTML = sm.disks && sm.disks.length ? `<div class="dh-list">${sm.disks.map(d => `<div class="dh ${d.status}">
+       <div class="dh-top"><div class="dh-name"><b>${esc(d.model)}</b><div class="sub">${esc(d.device)} · ${esc(d.type)}${d.capacity ? ' · ' + bytes(d.capacity) : ''}</div></div>
+         <span class="pill ${d.status === 'ok' ? 'good' : d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : ''}">${d.status === 'ok' ? 'healthy' : d.status === 'fail' ? 'failing' : d.status === 'warn' ? 'warning' : d.status}</span></div>
+       <div class="dh-nums">${d.life_left != null ? `<span><i>life left</i>${d.life_left}%</span>` : ''}${d.temp != null ? `<span><i>temp</i>${d.temp}°C</span>` : ''}${d.hours != null ? `<span><i>powered on</i>${Math.round(d.hours / 24)} days</span>` : ''}</div>
+       ${d.reasons.length ? `<div class="dh-why">${esc(d.reasons.join(' · '))}</div>` : ''}</div>`).join('')}</div>
        <div class="sub" style="padding:8px 14px">checked ${H.age != null ? uptime(H.age) + ' ago' : ''}</div>`
       : `<div class="empty">${esc(sm.reason || 'No disks report health data')}</div>`;
     const u = h.updates || {};
@@ -1278,10 +1278,42 @@ async function viewAdmin() {
 }
 
 // ---------------------------------------------------------------- fans
+// ---- status light: the CPU cooler's LED shows how the server is doing
+async function lightPanel(host) {
+  const NAMES = {ok: ['all good', 'green, breathing slowly', 'good'], warn: ['warning', 'yellow, solid', 'warn'], crit: ['critical', 'red, flashing fast', 'bad']};
+  const draw = d => {
+    const st = d.status || {}, s = d.settings, n = NAMES[d.state] || NAMES.ok;
+    const dev = st.device ? `<span class="pill good">${esc(st.device)}</span>` : `<span class="pill warn">no light connected</span>`;
+    host.innerHTML = `<div class="grid">${panel(`${icon('bell')} Status light`, `
+      <div class="row" style="gap:12px;flex-wrap:wrap"><div>${dev}</div><div class="sub">showing now: <span class="pill ${n[2]}">${n[0]}</span> ${esc(n[1])}${d.testing ? ' (test)' : ''}</div></div>
+      ${st.error ? `<div class="sub" style="color:var(--warn);margin-top:8px">${esc(st.error)}</div>` : ''}
+      <div class="sub" style="margin-top:10px;line-height:1.6">The light on your CPU cooler shows how the server is doing: <b>green breathing</b> when all is well,
+        <b>solid yellow</b> on a warning, <b>fast flashing red</b> when something is critical. Dismissed alerts count as seen (green).
+        The cooler's own overheat warning always stays on.</div>
+      ${ME.user.admin ? `<div class="row" style="gap:16px;flex-wrap:wrap;margin-top:12px;align-items:center">
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lt-on" ${s.enabled ? 'checked' : ''}> Use the light for status</label>
+        <label style="display:flex;gap:8px;align-items:center">During movie night
+          <select id="lt-night">${[['dim', 'dim it'], ['off', 'turn it off'], ['normal', 'leave it']].map(([v, l]) => `<option value="${v}" ${s.night === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <span class="sub">Try it for 15 s:</span>
+        ${Object.entries(NAMES).map(([k, v]) => `<button type="button" data-lt="${k}">${v[0]}</button>`).join('')}</div>` : ''}`, {cls: 'c12', right: 'CPU cooler LED'})}</div>`;
+  };
+  const load = async () => { if (!host.isConnected) return; try { draw(await api('api/lights')); } catch (e) {} setTimeout(load, 5000); };
+  host.addEventListener('change', async e => {
+    if (!e.target.matches('#lt-on,#lt-night')) return;
+    try { draw(await api('api/admin/lights', {method: 'POST', body: {enabled: $('#lt-on').checked, night: $('#lt-night').value}})); toast('status light saved'); } catch (err) { fail(err); }
+  });
+  host.addEventListener('click', async e => {
+    const b = e.target.closest('[data-lt]'); if (!b) return;
+    try { draw(await api('api/admin/lights/test', {method: 'POST', body: {state: b.dataset.lt}})); toast('showing it for 15 seconds'); } catch (err) { fail(err); }
+  });
+  load();
+}
+
 async function viewFans() {
   view().innerHTML = pageHead('system / fans', 'Fans', '<span id="fn-sub">reading sensors…</span>',
     ME.user.admin ? `<button id="fn-detect">${icon('refresh')} Detect fan sensors</button>` : '') +
-    '<div id="fn-safety"></div><div class="grid" id="fn-grid"></div><div id="fn-control"></div>';
+    '<div id="fn-safety"></div><div class="grid" id="fn-grid"></div><div id="fn-control"></div><div id="fn-light" style="margin-top:16px"></div>';
+  lightPanel($('#fn-light'));
   const hist = {}, N = 60;
   let timer, first = true, draft = null;
   const tempCol = t => t >= 85 ? 'var(--bad)' : t >= 70 ? 'var(--warn)' : 'var(--text)';

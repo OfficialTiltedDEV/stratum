@@ -53,6 +53,10 @@ If your server was installed before the `update` command existed, run this once 
 - **Accounts**: users with hashed passwords, admins, read-only users, and per-share access lists.
 - **Tablet display** (`/panel`): an always-on full-screen stats screen for a tablet next to the
   server. Pair it once with a code; it can only show stats.
+- **Status light**: the CPU cooler's LED shows how the server is doing: green breathing when all is
+  well, solid yellow on a warning, fast flashing red when something is critical (dims or turns off during
+  movie night). Works with Asetek-made coolers through liquidctl: Corsair Hydro H80i GT, H100i GTX,
+  H110i GTX, H80i v2, H100i v2, H115i, EVGA CLC and others. Settings and a test on the Fans page.
 - **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
   Paste with Ctrl+V (Ctrl+Shift+C copies), or with the **Paste** button on phones and tablets: it
   opens a box to paste into, then **Insert** or **Insert & run**.
