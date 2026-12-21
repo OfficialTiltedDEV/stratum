@@ -11,6 +11,7 @@ import json
 import os
 import pwd
 import shutil
+import re
 import subprocess
 import time
 
@@ -72,7 +73,17 @@ def _disk_summary(d):
         out["smart"] = bool(st["passed"])
 
     table = (d.get("ata_smart_attributes") or {}).get("table") or []
-    raw = lambda a: (a.get("raw") or {}).get("value") if a else None
+    def raw(a):
+        # Many disks (Hitachi, Seagate, ...) pack several counters into one 48-bit raw value; smartctl's
+        # text then reads e.g. "1 (0 1)" while the number is 65537. The first number of the text is the count.
+        if not a:
+            return None
+        r = a.get("raw") or {}
+        m = re.match(r"\s*(\d+)", str(r.get("string") or ""))
+        if m:
+            return int(m.group(1))
+        v = r.get("value")
+        return v & 0xFFFF if isinstance(v, int) and v > 0xFFFFFFFF else v
     out["reallocated"] = raw(_attr(table, 5))
     out["pending"] = raw(_attr(table, 197))
     out["uncorrectable"] = raw(_attr(table, 198))
