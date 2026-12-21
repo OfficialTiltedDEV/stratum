@@ -113,6 +113,7 @@ ROUTES = {
     ("GET", "/api/admin/notify"): ("notify_get", "admin"),
     ("POST", "/api/admin/notify"): ("notify_save", "admin"),
     ("POST", "/api/admin/notify/test"): ("notify_test", "admin"),
+    ("POST", "/api/alerts/dismiss"): ("alert_dismiss", "admin"),
     ("POST", "/api/admin/action"): ("admin_action", "admin"),
     ("GET", "/api/fans"): ("fans_get", "user"),
     ("POST", "/api/admin/fans"): ("fans_save", "admin"),
@@ -708,6 +709,13 @@ class Handler(BaseHTTPRequestHandler):
         return {"health": h, "age": int(time.time() - h["collected_at"]) if h else None,
                 "alerts": active, "resolved": history, "hw": media.HW}
 
+    def alert_dismiss(self):
+        b = self._body_json()
+        key = b.get("key")
+        if not isinstance(key, str) or not self.app.alerts or not self.app.alerts.dismiss(key, bool(b.get("undo"))):
+            return self._json({"error": "that alert is no longer active"}, 404)
+        self._json({"ok": True})
+
     def health_get(self):
         data = self._health_payload()
         if self.user["admin"]:
@@ -1067,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
         data["library"] = self.app.library.counts()
         data["version"] = VERSION
         hp = self._health_payload()
-        data["alerts"] = [{k: a[k] for k in ("severity", "title")} for a in hp["alerts"]]
+        data["alerts"] = [{k: a[k] for k in ("severity", "title")} for a in hp["alerts"] if not a.get("dismissed")]
         h = hp["health"] or {}
         data["disk_health"] = [{k: d.get(k) for k in ("device", "model", "status", "life_left", "temp")}
                                for d in (h.get("smart") or {}).get("disks", [])]

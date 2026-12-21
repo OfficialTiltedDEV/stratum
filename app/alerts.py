@@ -177,6 +177,12 @@ class Alerts:
                     changed = True
                 else:
                     a.update(severity=sev, title=title, message=msg)
+                if a.get("dismissed") and a["dismissed"] != [sev, msg]:
+                    a.pop("dismissed")  # it changed (got worse, new numbers): show it again
+                    a["notified"] = 0
+                    changed = True
+                if a.get("dismissed"):
+                    continue  # dismissed: no banner, no phone reminders, until it changes or clears
                 if not a["notified"] or (now - a["notified"] > REMIND_AFTER and sev != "info"):
                     ok, _ = self.send(title, msg, sev)
                     if ok:
@@ -192,6 +198,20 @@ class Alerts:
             del history[50:]
             if changed:
                 self.file.save()
+
+    def dismiss(self, key, undo=False):
+        """Hide an alert until it changes or clears (or until it is shown again)."""
+        with self.lock:
+            self.file.reload()
+            a = self.file.data.get("active", {}).get(key)
+            if not a:
+                return False
+            if undo:
+                a.pop("dismissed", None)
+            else:
+                a["dismissed"] = [a["severity"], a["message"]]
+            self.file.save()
+            return True
 
     def active(self):
         with self.lock:

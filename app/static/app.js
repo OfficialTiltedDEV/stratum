@@ -210,6 +210,8 @@ async function pollHealth() {
   if (!document.hidden) {
     try {
       HEALTH = await api('api/health');
+      HEALTH.hidden = HEALTH.alerts.filter(a => a.dismissed);
+      HEALTH.alerts = HEALTH.alerts.filter(a => !a.dismissed);
       const n = HEALTH.alerts.filter(a => a.severity !== 'info').length, el = $('#tb-alerts');
       if (el) {
         const crit = HEALTH.alerts.some(a => a.severity === 'crit');
@@ -327,12 +329,25 @@ function viewDashboard() {
   statListeners.add(render);
   const renderHealth = H => {
     const sevPill = s => `<span class="pill ${s === 'crit' ? 'bad' : s === 'warn' ? 'warn' : ''}">${s === 'crit' ? 'critical' : s === 'warn' ? 'warning' : 'info'}</span>`;
-    $('#d-alerts').style.display = H.alerts.length ? '' : 'none';
+    const hidden = H.hidden || [];
+    $('#d-alerts').style.display = H.alerts.length || hidden.length ? '' : 'none';
     const sevName = {crit: 'Critical', warn: 'Warning', info: 'Notice'};
     $('#d-alerts').innerHTML = H.alerts.map(a => `<div class="alert-box ${a.severity}" role="alert">
        <div class="al-icon">${icon(a.severity === 'info' ? 'bell' : 'alert')}</div>
        <div class="al-body"><div class="al-k">${sevName[a.severity]} · since ${when(a.since)}</div>
-         <div class="al-t">${esc(a.title)}</div><div class="al-m">${esc(a.message)}</div></div></div>`).join('');
+         <div class="al-t">${esc(a.title)}</div><div class="al-m">${esc(a.message)}</div></div>
+       ${ME.user.admin ? `<button class="al-x" type="button" data-dismiss="${esc(a.key)}" aria-label="Dismiss this alert" title="Dismiss: hide until it changes or clears">${icon('x')}</button>` : ''}</div>`).join('') +
+      (hidden.length ? `<div class="al-hidden">${hidden.length} dismissed alert${hidden.length > 1 ? 's' : ''}: ${hidden.map(a =>
+        `<button class="linkbtn" type="button" data-undismiss="${esc(a.key)}" title="Show it again">${esc(a.title)}</button>`).join(', ')}</div>` : '');
+    $('#d-alerts').onclick = async e => {
+      const b = e.target.closest('[data-dismiss],[data-undismiss]'); if (!b) return;
+      const undo = !!b.dataset.undismiss;
+      try {
+        await api('api/alerts/dismiss', {method: 'POST', body: {key: b.dataset.dismiss || b.dataset.undismiss, undo}});
+        toast(undo ? 'alert shown again' : 'dismissed: it comes back if it changes or gets worse');
+        pollHealth();
+      } catch (err) { fail(err); }
+    };
     const h = H.health;
     if (!h) {
       $('#d-smart').innerHTML = `<div class="empty">No health data yet. The check runs every 30 minutes as root.<br>If this stays empty, run <code>sudo stratum update</code>.</div>`;

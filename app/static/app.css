@@ -332,3 +332,12 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .curve{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .curve span{font-family:var(--mono);font-size:12px;color:var(--dim);white-space:nowrap}
 .curve input,table.tbl .curve input[type=text]{width:56px;text-align:right;padding:4px 6px}
+
+/* dismiss (x) on alerts */
+.alert-box{position:relative}
+.alert-box .al-x{margin-left:auto;flex:none;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;
+ border:1px solid transparent;background:transparent;color:var(--dim);cursor:pointer;padding:0}
+.alert-box .al-x:hover{color:var(--text);border-color:var(--line2);background:var(--panel2)}
+.alert-box .al-x .ico{width:16px;height:16px}
+.al-hidden{font-size:12px;color:var(--dim);padding:2px 4px}
+.al-hidden .linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline}

@@ -58,7 +58,8 @@ If your server was installed before the `update` command existed, run this once 
   opens a box to paste into, then **Insert** or **Insert & run**.
 - **Disk health & alerts**: SMART status, wear and temperature for every disk, and alerts (failing
   disk, disk almost full, CPU overheating, stopped service, degraded RAID, restart needed) on the
-  dashboard, the tablet, and as push notifications on your phone.
+  dashboard, the tablet, and as push notifications on your phone. Admins can dismiss an alert with its **×**: it stays
+  hidden (and stops phone reminders) until it changes, gets worse or clears, and can be shown again.
 - **Hardware video encoding**: uses Intel Quick Sync (VA-API) for live conversion when available,
   and falls back to the CPU automatically.
 - **Automatic security updates**: turned on by the installer on Debian/Ubuntu, with status on the
