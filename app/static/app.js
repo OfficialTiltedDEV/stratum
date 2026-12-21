@@ -65,6 +65,9 @@ const SVG = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/>',
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
 };
 const MARK = '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
@@ -93,18 +96,19 @@ const fail = e => { if (e.status !== 401) toast(e.message || String(e), true); }
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
 
 // --------------------------------------------------------------------- state
-let ME = null, STATS = null, cleanup = null, statTimer = null, clockTimer = null;
+let ME = null, STATS = null, HEALTH = null, cleanup = null, statTimer = null, clockTimer = null, healthTimer = null;
+const healthListeners = new Set();
 const statListeners = new Set();
 const view = () => $('#view');
 
 // ---------------------------------------------------------------------- boot
 async function boot() {
-  clearTimeout(statTimer); clearInterval(clockTimer);
+  clearTimeout(statTimer); clearInterval(clockTimer); clearTimeout(healthTimer);
   let me;
   try { me = await api('api/me'); } catch (e) { me = {user: null}; }
   ME = me.user ? me : null;
   if (!ME) return showLogin(me.setup_needed);
-  shell(); pollStats(); window.onhashchange = navigate; navigate();
+  shell(); pollStats(); pollHealth(); window.onhashchange = navigate; navigate();
 }
 
 function showLogin(setup) {
@@ -142,6 +146,7 @@ function shell() {
     <div class="seg">MEM <b id="tb-mem">–</b></div>
     <div class="seg opt">NET <b id="tb-net">–</b></div>
     <div class="grow"></div>
+    <a class="seg" id="tb-alerts" href="#/dashboard" style="display:none;color:inherit"></a>
     <div class="seg opt" id="tb-ip"></div>
     <div class="seg clock" id="tb-clock"></div>
    </header>
@@ -185,9 +190,27 @@ async function pollStats() {
   if (ME) statTimer = setTimeout(pollStats, 2000);
 }
 
+async function pollHealth() {
+  clearTimeout(healthTimer);
+  if (!ME) return;
+  if (!document.hidden) {
+    try {
+      HEALTH = await api('api/health');
+      const n = HEALTH.alerts.filter(a => a.severity !== 'info').length, el = $('#tb-alerts');
+      if (el) {
+        const crit = HEALTH.alerts.some(a => a.severity === 'crit');
+        el.style.display = HEALTH.alerts.length ? '' : 'none';
+        el.innerHTML = `<span class="led ${crit ? 'bad' : n ? 'warn' : 'off'}"></span>ALERTS <b>${HEALTH.alerts.length}</b>`;
+      }
+      healthListeners.forEach(f => f(HEALTH));
+    } catch (e) {}
+  }
+  healthTimer = setTimeout(pollHealth, 30000);
+}
+
 function navigate() {
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
-  statListeners.clear();
+  statListeners.clear(); healthListeners.clear();
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
@@ -223,6 +246,7 @@ function chart(series, max, n = 60) {
 function viewDashboard() {
   view().innerHTML = pageHead('system / overview', 'Server overview', '<span id="d-sub">waiting for telemetry…</span>') +
    `<div class="grid">
+    <div class="c12" id="d-alerts" style="display:none"></div>
     ${panel('Processor', '<div id="d-cpu"></div>', {cls: 'c4', tag: '01'})}
     ${panel('Memory', '<div id="d-mem"></div>', {cls: 'c4', tag: '02'})}
     ${panel('Network', '<div id="d-net"></div>', {cls: 'c4', tag: '03'})}
@@ -232,6 +256,8 @@ function viewDashboard() {
     ${panel('Services', '<div id="d-svcs"></div>', {cls: 'c3', tag: '07'})}
     ${panel('Thermal', '<div id="d-temps"></div>', {cls: 'c3', tag: '08'})}
     <div class="c12" id="d-raid"></div>
+    ${panel('Disk health', '<div id="d-smart"><div class="empty">waiting for the first health check…</div></div>', {cls: 'c7', tag: '10', flush: true})}
+    ${panel('Updates', '<div id="d-updates"><div class="empty">waiting for the first check…</div></div>', {cls: 'c5', tag: '11'})}
    </div>`;
   const render = s => {
     const h = s.host, m = s.memory;
@@ -281,6 +307,38 @@ function viewDashboard() {
        <td>${r.sync ? `<span class="pill warn">${esc(r.sync)}</span> ` : ''}<span class="pill ${r.degraded ? 'bad' : 'good'}">${r.degraded ? 'degraded' : 'healthy'} ${esc(r.health)}</span></td></tr>`).join('')}</table>`, {tag: '09'}) : '';
   };
   statListeners.add(render);
+  const renderHealth = H => {
+    const sevPill = s => `<span class="pill ${s === 'crit' ? 'bad' : s === 'warn' ? 'warn' : ''}">${s === 'crit' ? 'critical' : s === 'warn' ? 'warning' : 'info'}</span>`;
+    $('#d-alerts').style.display = H.alerts.length ? '' : 'none';
+    $('#d-alerts').innerHTML = H.alerts.length ? panel(`${icon('bell')} Active alerts`, `<table class="tbl">${H.alerts.map(a => `<tr>
+       <td style="width:110px">${sevPill(a.severity)}</td><td><b>${esc(a.title)}</b><div class="sub">${esc(a.message)}</div></td>
+       <td class="sub" style="text-align:right;white-space:nowrap">since ${when(a.since)}</td></tr>`).join('')}</table>`, {tag: '!!', flush: true}) : '';
+    const h = H.health;
+    if (!h) {
+      $('#d-smart').innerHTML = `<div class="empty">No health data yet. The check runs every 30 minutes as root.<br>If this stays empty, run <code>sudo stratum update</code>.</div>`;
+      $('#d-updates').innerHTML = '<div class="empty">No update data yet.</div>';
+      return;
+    }
+    const sm = h.smart || {};
+    $('#d-smart').innerHTML = sm.disks && sm.disks.length ? `<table class="tbl"><tr><th>disk</th><th>status</th><th>life left</th><th>temp</th><th>powered on</th></tr>${sm.disks.map(d => `<tr>
+       <td><b>${esc(d.model)}</b><div class="sub">${esc(d.device)} · ${esc(d.type)}${d.capacity ? ' · ' + bytes(d.capacity) : ''}</div></td>
+       <td><span class="pill ${d.status === 'ok' ? 'good' : d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : ''}">${d.status === 'ok' ? 'healthy' : d.status === 'fail' ? 'failing' : d.status}</span>
+         ${d.reasons.length ? `<div class="sub" style="margin-top:4px">${esc(d.reasons.join('; '))}</div>` : ''}</td>
+       <td class="mono">${d.life_left != null ? d.life_left + '%' : '—'}</td><td class="mono">${d.temp != null ? d.temp + '°C' : '—'}</td>
+       <td class="mono">${d.hours != null ? Math.round(d.hours / 24) + ' days' : '—'}</td></tr>`).join('')}</table>
+       <div class="sub" style="padding:8px 14px">checked ${H.age != null ? uptime(H.age) + ' ago' : ''}</div>`
+      : `<div class="empty">${esc(sm.reason || 'No disks report health data')}</div>`;
+    const u = h.updates || {};
+    $('#d-updates').innerHTML = !u.supported ? `<div class="empty">Update status is shown on Debian/Ubuntu (apt) systems.</div>` : `<table class="kv">
+       <tr><td>automatic security updates</td><td><span class="pill ${u.auto ? 'good' : 'warn'}">${u.auto ? 'on' : 'off'}</span></td></tr>
+       <tr><td>updates available</td><td>${u.pending ?? '—'}${u.security ? ` <span class="pill warn">${u.security} security</span>` : ''}</td></tr>
+       <tr><td>last automatic run</td><td>${u.last_auto_run ? when(u.last_auto_run) : 'not yet'}</td></tr>
+       <tr><td>last packages installed</td><td>${u.last_install ? when(u.last_install) : '—'}</td></tr>
+       <tr><td>restart needed</td><td>${u.reboot_required ? '<span class="pill warn">yes</span>' : 'no'}</td></tr></table>
+       ${ME.user.admin ? '<div class="toolbar" style="margin:12px 0 0"><a href="#/admin"><button>Manage updates</button></a></div>' : ''}`;
+  };
+  healthListeners.add(renderHealth);
+  if (HEALTH) renderHealth(HEALTH); else pollHealth();
   if (STATS) render(STATS);
 }
 
@@ -776,10 +834,14 @@ async function viewAdmin() {
   let shares = cfg.shares.map(s => ({...s, allow: (s.allow || []).join(', ')}));
   view().innerHTML = pageHead('control / administration', 'Administration', `data directory <code>${esc(cfg.data_dir)}</code>`) + `<div class="grid">
     ${panel('Media engine', `<table class="kv"><tr><td>ffmpeg</td><td>${cfg.ffmpeg ? `<span class="pill good">online</span> ${esc(cfg.ffmpeg)}` : '<span class="pill warn">not installed</span>'}</td></tr>
-      <tr><td>thumbnails</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr><tr><td>live transcoding</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr></table>
+      <tr><td>thumbnails</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr><tr><td>live transcoding</td><td>${cfg.ffmpeg ? 'enabled' : 'disabled'}</td></tr>
+      <tr><td>hardware encoding</td><td>${cfg.hw && cfg.hw.vaapi ? '<span class="pill good">quick sync</span>' : '<span class="pill">cpu</span>'}</td></tr></table>
+      <div class="sub" style="margin-top:8px">${esc(cfg.hw ? cfg.hw.status : '')}</div>
       <div class="toolbar" style="margin:12px 0 0"><button data-a="rescan">${icon('refresh')} Rescan media library</button></div>`, {cls: 'c4', tag: 'A1'})}
     ${panel('Users', '<div id="a-users"></div>', {cls: 'c8', tag: 'A2', flush: true})}
     ${panel('Shares', '<div id="a-shares"></div>', {cls: 'c12', tag: 'A3', flush: true, right: 'folders exposed over the web'})}
+    ${panel('Notifications', '<div id="a-notify"></div>', {cls: 'c6', tag: 'A6', right: 'push alerts to your phone'})}
+    ${panel('Updates & power', '<div id="a-updates"></div>', {cls: 'c6', tag: 'A7'})}
     ${panel('Display panels', '<div id="a-panels"></div>', {cls: 'c12', tag: 'A5', flush: true, right: 'always-on stats screens, e.g. a tablet next to the server'})}
     ${panel('Monitored services', `<div class="form" style="max-width:none"><label>systemd units, comma separated<input type="text" id="a-svcs" value="${esc(cfg.services.join(', '))}" placeholder="ssh, smbd, docker, nginx"></label>
       <div><button class="primary" data-a="save">Save shares &amp; services</button></div></div>`, {cls: 'c12', tag: 'A4'})}
@@ -836,6 +898,63 @@ async function viewAdmin() {
     const rm = e.target.closest('[data-rm]'); if (rm && confirm('Remove this share? Files on disk are not deleted.')) { shares.splice(+rm.dataset.rm, 1); drawShares(); }
   };
   drawShares();
+
+  // ---- notifications
+  const drawNotify = n => {
+    $('#a-notify').innerHTML = `<form class="form" id="n-form" style="max-width:none">
+      <div class="sub">Alerts go to the free <b>ntfy</b> app (Android, iPhone, or ntfy.sh in a browser). Install it, tap <b>+</b>, and subscribe to the topic below.
+       Anyone who knows the topic name can read it, so keep the long random name.</div>
+      <label class="check"><input type="checkbox" name="enabled" ${n.enabled ? 'checked' : ''}> Send push notifications</label>
+      <label>ntfy server<input type="text" name="server" value="${esc(n.server)}"></label>
+      <label>topic<div style="display:flex;gap:6px"><input type="text" name="topic" value="${esc(n.topic)}" style="flex:1" placeholder="press New">
+        <button type="button" data-n="new">New</button></div></label>
+      <label>notify me about<select name="min_severity">${[['info', 'everything, including "restart needed"'], ['warn', 'warnings and critical problems'], ['crit', 'critical problems only']]
+        .map(([v, l]) => `<option value="${v}" ${n.min_severity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="toolbar" style="margin:0"><button class="primary" type="submit">Save</button><button type="button" data-n="test">${icon('bell')} Send test</button></div></form>`;
+  };
+  drawNotify(await api('api/admin/notify'));
+  $('#a-notify').addEventListener('click', async e => {
+    const b = e.target.closest('[data-n]'); if (!b) return;
+    if (b.dataset.n === 'new') {
+      const r = crypto.getRandomValues(new Uint8Array(9));
+      $('#n-form [name=topic]').value = 'stratum-' + [...r].map(x => x.toString(36).padStart(2, '0')).join('').slice(0, 16);
+    }
+    if (b.dataset.n === 'test') { try { await api('api/admin/notify/test', {method: 'POST', body: {}}); toast('test sent: check your phone'); } catch (err) { fail(err); } }
+  });
+  $('#a-notify').addEventListener('submit', async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try {
+      drawNotify(await api('api/admin/notify', {method: 'POST', body: {enabled: !!f.get('enabled'), server: f.get('server'), topic: f.get('topic'), min_severity: f.get('min_severity')}}));
+      toast('notification settings saved');
+    } catch (err) { fail(err); }
+  });
+
+  // ---- updates & power
+  const drawUpdates = H => {
+    const u = (H.health && H.health.updates) || {};
+    $('#a-updates').innerHTML = `<table class="kv">
+      <tr><td>automatic security updates</td><td>${u.supported ? `<span class="pill ${u.auto ? 'good' : 'warn'}">${u.auto ? 'on' : 'off'}</span>` : 'not supported here'}</td></tr>
+      <tr><td>updates available</td><td>${u.pending ?? '—'}${u.security ? ` (${u.security} security)` : ''}</td></tr>
+      <tr><td>restart needed</td><td>${u.reboot_required ? '<span class="pill warn">yes</span>' : 'no'}</td></tr>
+      <tr><td>last checked</td><td>${H.age != null ? uptime(H.age) + ' ago' : 'never'}</td></tr></table>
+      <div class="toolbar" style="margin:12px 0 0">
+       <button data-u="refresh">${icon('refresh')} Check now</button>
+       <button class="primary" data-u="update" ${u.supported ? '' : 'disabled'}>${icon('shield')} Install updates now</button>
+       <button class="danger" data-u="reboot">${icon('power')} Restart server</button></div>
+      ${H.action_log ? `<pre class="mono sub" style="white-space:pre-wrap;max-height:180px;overflow:auto;margin-top:10px;background:var(--bg2);padding:8px;border-radius:4px">${esc(H.action_log)}</pre>` : ''}`;
+  };
+  drawUpdates(await api('api/health'));
+  $('#a-updates').addEventListener('click', async e => {
+    const b = e.target.closest('[data-u]'); if (!b) return;
+    const a = b.dataset.u;
+    if (a === 'reboot' && !confirm('Restart the server now? Stratum, streams and terminals will be unavailable for a minute or two.')) return;
+    if (a === 'update' && !confirm('Install all available updates now? This can take several minutes.')) return;
+    try {
+      await api('api/admin/action', {method: 'POST', body: {action: a}});
+      toast(a === 'reboot' ? 'restarting… reconnect in a minute or two' : a === 'update' ? 'installing updates in the background' : 'checking…');
+      setTimeout(async () => { try { drawUpdates(await api('api/health')); } catch (e) {} }, a === 'update' ? 15000 : 4000);
+    } catch (err) { fail(err); }
+  });
 
   const panelUrl = location.origin + '/panel';
   const drawPanels = d => {

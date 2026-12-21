@@ -1,0 +1,181 @@
+"""Alerts: watch for problems and send push notifications (ntfy) when they start and end."""
+
+import base64
+import os
+import threading
+import time
+import urllib.request
+
+from . import health, stats
+from .store import JsonFile
+
+CHECK_EVERY = 60          # seconds
+REMIND_AFTER = 24 * 3600  # re-notify a problem that is still there after a day
+SEVERITY = {"info": 0, "warn": 1, "crit": 2}
+
+
+def _header(text):
+    """HTTP headers must be plain ASCII; ntfy understands RFC 2047 for anything else (æ, ø, °…)."""
+    if text.isascii():
+        return text
+    return "=?UTF-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+
+class Alerts:
+    def __init__(self, store, sampler):
+        self.store = store
+        self.sampler = sampler
+        self.lock = threading.Lock()
+        self.file = JsonFile(os.path.join(store.dir, "alerts.json"), lambda: {"active": {}, "history": []})
+        self.hot_since = None
+
+    # ---------------------------------------------------------- settings
+    def settings(self):
+        n = self.store.config.data.get("notify") or {}
+        return {"enabled": bool(n.get("enabled")), "server": n.get("server") or "https://ntfy.sh",
+                "topic": n.get("topic") or "", "min_severity": n.get("min_severity") or "warn"}
+
+    def save_settings(self, enabled, server, topic, min_severity):
+        server = (server or "https://ntfy.sh").strip().rstrip("/")
+        topic = (topic or "").strip()
+        if not server.startswith(("https://", "http://")):
+            raise ValueError("The ntfy server must start with https://")
+        if enabled and not (6 <= len(topic) <= 64 and all(c.isalnum() or c in "-_" for c in topic)):
+            raise ValueError("The topic must be 6–64 letters, digits, - or _")
+        if min_severity not in SEVERITY:
+            min_severity = "warn"
+        with self.store.lock:
+            self.store.config.data["notify"] = {"enabled": bool(enabled), "server": server, "topic": topic,
+                                                "min_severity": min_severity}
+            self.store.config.save()
+
+    # ------------------------------------------------------------- sending
+    def send(self, title, message, severity="warn", resolved=False, force=False):
+        s = self.settings()
+        if not force and (not s["enabled"] or not s["topic"]):
+            return False, "notifications are off"
+        if not force and not resolved and SEVERITY[severity] < SEVERITY[s["min_severity"]]:
+            return False, "below the chosen level"
+        prio = "2" if resolved else {"info": "3", "warn": "4", "crit": "5"}[severity]
+        tags = "white_check_mark" if resolved else {"info": "information_source", "warn": "warning",
+                                                     "crit": "rotating_light"}[severity]
+        host = os.uname().nodename
+        req = urllib.request.Request(f"{s['server']}/{s['topic']}", data=message.encode(), method="POST",
+                                     headers={"Title": _header(f"[{host}] {title}"),
+                                              "Priority": prio, "Tags": tags})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return 200 <= r.status < 300, f"HTTP {r.status}"
+        except Exception as e:  # network down, DNS, server error...
+            return False, str(e)
+
+    # ------------------------------------------------------------ checking
+    def conditions(self):
+        """Return {key: (severity, title, message)} for every problem right now."""
+        found = {}
+        for d in stats.disks():
+            if d["percent"] >= 97:
+                found["full:" + d["mount"]] = ("crit", f"Disk almost full: {d['mount']}",
+                                               f"{d['mount']} is {d['percent']}% full ({d['free'] // 2**20} MB free).")
+            elif d["percent"] >= 90:
+                found["full:" + d["mount"]] = ("warn", f"Disk getting full: {d['mount']}",
+                                               f"{d['mount']} is {d['percent']}% full.")
+        for s in self.store.all_shares():
+            if not os.path.isdir(s["path"]):
+                found["share:" + s["name"]] = ("warn", f"Share folder missing: {s['name']}",
+                                               f"The folder {s['path']} for share '{s['name']}' can't be found. "
+                                               "Is a disk unplugged?")
+        for sv in stats.services(self.store.services()):
+            if sv["state"] == "failed":
+                found["svc:" + sv["name"]] = ("crit", f"Service failed: {sv['name']}",
+                                              f"{sv['name']} has stopped with an error.")
+            elif sv["state"] in ("inactive", "deactivating"):
+                found["svc:" + sv["name"]] = ("warn", f"Service not running: {sv['name']}",
+                                              f"{sv['name']} is {sv['state']}.")
+        for r in stats.raid():
+            if r["degraded"]:
+                found["raid:" + r["name"]] = ("crit", f"RAID degraded: {r['name']}",
+                                              f"{r['name']} ({r['level']}) is missing a disk: {r['health']}.")
+        temps = stats.temperatures()
+        cpu = next((t["celsius"] for t in temps if any(k in t["label"].lower()
+                    for k in ("package", "x86_pkg", "tctl", "tdie"))), None)
+        if cpu is not None and cpu >= 85:
+            self.hot_since = self.hot_since or time.time()
+            if time.time() - self.hot_since >= 300:
+                found["cpu:hot"] = ("warn", "CPU running hot", f"The CPU has been at {cpu:.0f}°C for over 5 minutes. "
+                                    "Check the fans and that air can reach the PC.")
+        else:
+            self.hot_since = None
+
+        h = health.load(self.store.dir)
+        if h:
+            for d in (h.get("smart") or {}).get("disks", []):
+                if d["status"] in ("fail", "warn"):
+                    sev = "crit" if d["status"] == "fail" else "warn"
+                    found["smart:" + d["device"]] = (
+                        sev, f"Disk health {'FAILING' if sev == 'crit' else 'warning'}: {d['model']}",
+                        f"{d['device']}: " + "; ".join(d["reasons"]) +
+                        (". Back up your files now." if sev == "crit" else ". Keep an eye on it and make sure you have a backup."))
+            u = h.get("updates") or {}
+            if u.get("reboot_required"):
+                found["reboot"] = ("info", "Restart needed", "Updates were installed that need a restart "
+                                   "(for example a new kernel). Restart from Administration when convenient.")
+            if u.get("supported") and not u.get("auto") and (u.get("security") or 0) > 0:
+                found["security"] = ("warn", f"{u['security']} security update(s) waiting",
+                                     "Automatic security updates are off. Install them from Administration.")
+            if time.time() - h.get("collected_at", 0) > 3 * 3600:
+                found["collector"] = ("info", "Health checks have stopped",
+                                      "Disk health and update status haven't been refreshed for 3 hours. "
+                                      "Check:  systemctl status stratum-collect.timer")
+        return found
+
+    def check(self):
+        now = int(time.time())
+        found = self.conditions()
+        with self.lock:
+            self.file.reload()
+            data = self.file.data
+            active = data.setdefault("active", {})
+            history = data.setdefault("history", [])
+            changed = False
+            for key, (sev, title, msg) in found.items():
+                a = active.get(key)
+                if not a:
+                    active[key] = {"key": key, "severity": sev, "title": title, "message": msg,
+                                   "since": now, "notified": 0}
+                    a = active[key]
+                    changed = True
+                else:
+                    a.update(severity=sev, title=title, message=msg)
+                if not a["notified"] or (now - a["notified"] > REMIND_AFTER and sev != "info"):
+                    ok, _ = self.send(title, msg, sev)
+                    if ok:
+                        a["notified"] = now
+                        changed = True
+            for key in [k for k in active if k not in found]:
+                a = active.pop(key)
+                a["resolved"] = now
+                history.insert(0, a)
+                changed = True
+                if a.get("notified"):
+                    self.send("Resolved: " + a["title"], "This problem has cleared.", a["severity"], resolved=True)
+            del history[50:]
+            if changed:
+                self.file.save()
+
+    def active(self):
+        with self.lock:
+            self.file.reload()
+            items = list(self.file.data.get("active", {}).values())
+            history = list(self.file.data.get("history", []))[:10]
+        items.sort(key=lambda a: (-SEVERITY[a["severity"]], a["since"]))
+        return items, history
+
+    def run(self):
+        time.sleep(20)  # let the stats sampler warm up
+        while True:
+            try:
+                self.check()
+            except Exception as e:
+                print("alerts error:", e, flush=True)
+            time.sleep(CHECK_EVERY)

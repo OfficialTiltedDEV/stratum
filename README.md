@@ -53,6 +53,13 @@ If your server was installed before the `update` command existed, run this once 
 - **Tablet display** (`/panel`): an always-on full-screen stats screen for a tablet next to the
   server. Pair it once with a code; it can only show stats.
 - **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
+- **Disk health & alerts**: SMART status, wear and temperature for every disk, and alerts (failing
+  disk, disk almost full, CPU overheating, stopped service, degraded RAID, restart needed) on the
+  dashboard, the tablet, and as push notifications on your phone.
+- **Hardware video encoding**: uses Intel Quick Sync (VA-API) for live conversion when available,
+  and falls back to the CPU automatically.
+- **Automatic security updates**: turned on by the installer on Debian/Ubuntu, with status on the
+  dashboard and *Install updates now* / *Restart server* buttons for admins.
 
 Needs only **Python 3.8+**, which almost every distribution has. **ffmpeg** is optional but
 recommended (thumbnails and live conversion). Works on Debian, Ubuntu, Fedora, Arch, openSUSE,
@@ -161,6 +168,38 @@ Copy movies into `Movies`, and they appear in Videos within 15 minutes, or at on
 or after you add or change shares in Stratum. Shares with an "allowed users" list in Stratum only
 let those same names in over the network too.
 
+## Disk health, alerts and phone notifications
+
+Every 30 minutes a small helper (running as root, separate from Stratum) reads each disk's SMART data
+and the update status. Problems show at the top of **Overview**, in the top bar and on the tablet.
+
+To get them on your phone:
+1. Install the free **ntfy** app (Google Play, App Store or F-Droid).
+2. In Stratum, open **Administration → Notifications**, click **New** to make a random topic name,
+   tick *Send push notifications* and **Save**.
+3. In the ntfy app, tap **+** and subscribe to that exact topic name. Then click **Send test**.
+
+You get one notification when a problem starts, a reminder each day it continues, and a "Resolved"
+message when it clears. The topic name works like a password: anyone who knows it can read the
+alerts, so keep the long random name. You can also use your own ntfy server.
+
+Stratum can't tell you that the whole server is off (it would be off too); for that, use an
+uptime service such as healthchecks.io or Uptime Kuma on another device.
+
+## Hardware video encoding (Quick Sync)
+
+On Intel PCs the installer adds the VA-API drivers (`intel-media-va-driver`, `i965-va-driver`) and lets
+Stratum use the graphics chip. **Administration → Media engine** shows whether hardware encoding is
+active and, if not, why. Files the chip can't handle are converted on the CPU automatically.
+Set `STRATUM_HWACCEL=0` in `/etc/stratum.env` to always use the CPU.
+
+## Automatic security updates
+
+On Debian/Ubuntu the installer turns on `unattended-upgrades`, which installs security updates every
+day. **Overview → Updates** shows pending updates, the last run and whether a restart is needed;
+**Administration → Updates & power** has *Check now*, *Install updates now* and *Restart server*.
+Stratum never restarts the server by itself.
+
 ## Using Stratum away from home
 
     sudo stratum remote-access
@@ -206,6 +245,8 @@ typing; at most 4 run at once. To turn the terminal off, add `STRATUM_TERMINAL=0
   refused), and always asks for the Linux password over SSH. Sessions are logged
   (`journalctl -u stratum`).
 - Display panels get a separate stats-only key, stored hashed, which you can revoke in Administration.
+- Disk checks, updates and restarts run in a separate root helper (`stratum-collect.timer`,
+  `stratum-actions.path`) that only does those fixed jobs; the web service itself never runs as root.
 - **Use it on your home network, or through Tailscale.** It speaks plain HTTP, so don't forward the
   port to the internet (see *Using Stratum away from home*).
 
@@ -221,4 +262,5 @@ same sign-in cookie.
 | ![Videos](docs/screenshots/3-videos.png) | ![Player](docs/screenshots/4-player.png) |
 | ![Music](docs/screenshots/5-music.png) | ![Files](docs/screenshots/11-files-hint.png) |
 | ![Admin](docs/screenshots/8-admin.png) | ![Upload resume](docs/screenshots/10-upload-retry.png) |
-| ![Tablet display](docs/screenshots/14-panel-landscape.png) | ![Terminal](docs/screenshots/18-terminal.png) |
+| ![Tablet display](docs/screenshots/22-panel-alerts.png) | ![Terminal](docs/screenshots/18-terminal.png) |
+| ![Disk health and updates](docs/screenshots/20-health-top.png) | ![Notifications](docs/screenshots/21-admin-alerts.png) |

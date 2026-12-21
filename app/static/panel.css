@@ -152,3 +152,10 @@ body{background-image:radial-gradient(ellipse at 50% -20%,rgba(91,140,255,.07),t
  border:1px solid var(--line2);background:var(--panel2);color:var(--text);cursor:pointer}
 .term-host{flex:1;min-height:0}
 .top .gear + .gear{margin-left:calc(var(--u)*-1)}
+
+.alert-pill{font-family:var(--mono);font-size:calc(var(--u)*1.1);letter-spacing:.12em;padding:calc(var(--u)*.3) calc(var(--u)*.8);
+ border-radius:calc(var(--u)*.4);display:none}
+.alert-pill.info,.alert-pill.warn,.alert-pill.crit{display:inline-block}
+.alert-pill.info{border:1px solid var(--line2);color:var(--dim)}
+.alert-pill.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn);border:1px solid var(--warn)}
+.alert-pill.crit{background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--bad);border:1px solid var(--bad);animation:blink 1.6s infinite}

@@ -5,13 +5,14 @@ import mimetypes
 import os
 import shutil
 import subprocess
+import time
 import traceback
 import urllib.parse
 import zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, files, media, stats, terminal
+from . import VERSION, files, health, media, stats, terminal
 from .files import PathError
 from .store import StoreError
 
@@ -46,10 +47,11 @@ class HttpError(Exception):
 
 
 class App:
-    def __init__(self, store, sampler, library):
+    def __init__(self, store, sampler, library, alerts=None):
         self.store = store
         self.sampler = sampler
         self.library = library
+        self.alerts = alerts
 
 
 # (method, path) -> (handler name, access) ; access: "public", "user", "admin"
@@ -81,6 +83,11 @@ ROUTES = {
     ("POST", "/api/admin/users"): ("admin_users_change", "admin"),
     ("GET", "/api/admin/config"): ("admin_config", "admin"),
     ("GET", "/api/terminal"): ("terminal_session", "admin"),
+    ("GET", "/api/health"): ("health_get", "user"),
+    ("GET", "/api/admin/notify"): ("notify_get", "admin"),
+    ("POST", "/api/admin/notify"): ("notify_save", "admin"),
+    ("POST", "/api/admin/notify/test"): ("notify_test", "admin"),
+    ("POST", "/api/admin/action"): ("admin_action", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
     ("POST", "/api/panel/pair"): ("panel_pair", "public"),
     ("GET", "/api/panel/pair-status"): ("panel_pair_status", "public"),
@@ -545,16 +552,29 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(503, "The server is busy converting other videos. Try again soon.")
         proc = None
         try:
-            cmd, ctype = media.transcode_command(path, k, start, media.probe(path))
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            self._start(200, ctype, None, {"Cache-Control": "no-store"})
+            info = media.probe(path)
+            cmd, ctype, used_hw = media.transcode_command(path, k, start, info)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            first = proc.stdout.read(64 * 1024)
+            if not first and used_hw:
+                # The graphics chip couldn't handle this file: do it on the CPU instead.
+                err = proc.stderr.read().decode(errors="replace").strip()[-200:]
+                proc.kill()
+                proc.wait()
+                print(f"hardware encoding failed for {os.path.basename(path)}, using the CPU: {err}", flush=True)
+                cmd, ctype, used_hw = media.transcode_command(path, k, start, info, hw=False)
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                first = proc.stdout.read(64 * 1024)
+            else:
+                proc.stderr.close()
+            self._start(200, ctype, None, {"Cache-Control": "no-store",
+                                           "X-Stratum-Encoder": "hardware" if used_hw else "software"})
             if self.head_only:
                 return
-            while True:
-                chunk = proc.stdout.read(256 * 1024)
-                if not chunk:
-                    break
+            chunk = first
+            while chunk:
                 self.wfile.write(chunk)
+                chunk = proc.stdout.read(256 * 1024)
         finally:
             if proc:
                 proc.kill()
@@ -630,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
     def admin_config(self):
         store = self.app.store
         self._json({"shares": store.all_shares(), "services": store.services(),
-                    "ffmpeg": media.FFMPEG, "data_dir": store.dir,
+                    "ffmpeg": media.FFMPEG, "data_dir": store.dir, "hw": media.HW,
                     "users": [u["name"] for u in store.list_users()]})
 
     def admin_config_save(self):
@@ -639,6 +659,51 @@ class Handler(BaseHTTPRequestHandler):
         self.app.library.rescan()
         self.admin_config()
 
+
+    # ---------------------------------------------------- health & alerts
+
+    def _health_payload(self):
+        h = health.load(self.app.store.dir)
+        active, history = self.app.alerts.active() if self.app.alerts else ([], [])
+        return {"health": h, "age": int(time.time() - h["collected_at"]) if h else None,
+                "alerts": active, "resolved": history, "hw": media.HW}
+
+    def health_get(self):
+        data = self._health_payload()
+        if self.user["admin"]:
+            data["action_log"] = health.action_log(self.app.store.dir)
+        self._json(data)
+
+    def notify_get(self):
+        self._json(self.app.alerts.settings())
+
+    def notify_save(self):
+        b = self._body_json()
+        try:
+            self.app.alerts.save_settings(b.get("enabled"), b.get("server"), b.get("topic"), b.get("min_severity"))
+        except ValueError as e:
+            raise HttpError(400, str(e))
+        self._json(self.app.alerts.settings())
+
+    def notify_test(self):
+        self._body_json()
+        s = self.app.alerts.settings()
+        if not s["topic"]:
+            raise HttpError(400, "Save a topic first")
+        ok, detail = self.app.alerts.send("Test notification", "Notifications from Stratum are working.",
+                                          "info", force=True)
+        if not ok:
+            raise HttpError(502, f"Couldn't send: {detail}")
+        self._json({"ok": True})
+
+    def admin_action(self):
+        b = self._body_json()
+        action = b.get("action")
+        if action not in health.ACTIONS:
+            raise HttpError(400, "Unknown action")
+        health.request_action(self.app.store.dir, action)
+        print(f"action: admin '{self.user['name']}' requested '{action}'", flush=True)
+        self._json({"ok": True, "queued": action})
 
     # ---------------------------------------------------- terminal
 
@@ -694,6 +759,13 @@ class Handler(BaseHTTPRequestHandler):
         data = stats.collect(self.app.sampler, store.services(), store.all_shares())
         data["library"] = self.app.library.counts()
         data["version"] = VERSION
+        hp = self._health_payload()
+        data["alerts"] = [{k: a[k] for k in ("severity", "title")} for a in hp["alerts"]]
+        h = hp["health"] or {}
+        data["disk_health"] = [{k: d.get(k) for k in ("device", "model", "status", "life_left", "temp")}
+                               for d in (h.get("smart") or {}).get("disks", [])]
+        u = h.get("updates") or {}
+        data["updates"] = {k: u.get(k) for k in ("auto", "pending", "security", "reboot_required")}
         self._json(data)
 
     def panel_pair(self):

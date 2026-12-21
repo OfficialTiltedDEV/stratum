@@ -1,5 +1,6 @@
 """Media library: scanning shares, thumbnails, format detection, ffmpeg conversion, subtitles."""
 
+import glob
 import hashlib
 import json
 import os
@@ -224,25 +225,73 @@ def thumbnail(path, k, cache_dir):
 
 transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES", "3")))
 
+# Hardware video encoding (Intel Quick Sync / AMD through VA-API). Detected once at start-up by
+# actually encoding a few test frames, so it's only used when it really works.
+HW = {"checked": False, "vaapi": None, "status": "not checked yet"}
 
-def transcode_command(path, k, start, info):
+
+def detect_hw():
+    if os.environ.get("STRATUM_HWACCEL", "1") == "0":
+        HW.update(checked=True, vaapi=None, status="turned off (STRATUM_HWACCEL=0)")
+        return HW
+    if not FFMPEG:
+        HW.update(checked=True, vaapi=None, status="ffmpeg is not installed")
+        return HW
+    devices = sorted(glob.glob("/dev/dri/renderD*"))
+    if not devices:
+        HW.update(checked=True, vaapi=None, status="no graphics device found (/dev/dri)")
+        return HW
+    usable = [d for d in devices if os.access(d, os.R_OK | os.W_OK)]
+    if not usable:
+        HW.update(checked=True, vaapi=None,
+                  status="no permission for the graphics device: run  sudo usermod -aG render,video stratum  and restart Stratum")
+        return HW
+    last_err = ""
+    for dev in usable:
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-vaapi_device", dev,
+               "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-frames:v", "10",
+               "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            last_err = str(e)
+            continue
+        if r.returncode == 0:
+            HW.update(checked=True, vaapi=dev, status=f"active: hardware H.264 encoding on {dev}")
+            return HW
+        last_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+    HW.update(checked=True, vaapi=None,
+              status="the graphics driver can't encode H.264 (install intel-media-va-driver or i965-va-driver): " + last_err[:160])
+    return HW
+
+
+def transcode_command(path, k, start, info, hw=True):
+    """Build the ffmpeg command. Returns (cmd, content_type, used_hardware)."""
     cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if start > 0:
         cmd += ["-ss", f"{start:.2f}"]
     cmd += ["-i", path]
     if k == "audio":
         return cmd + ["-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-q:a", "2",
-                      "-f", "mp3", "pipe:1"], "audio/mpeg"
+                      "-f", "mp3", "pipe:1"], "audio/mpeg", False
     info = info or {}
+    copy = info.get("vcodec") == "h264" and info.get("pix_fmt") in ("yuv420p", "yuvj420p")
+    use_hw = bool(hw and not copy and HW.get("vaapi"))
+    if use_hw:
+        cmd[5:5] = ["-vaapi_device", HW["vaapi"]]  # before the input
     cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
-    if info.get("vcodec") == "h264" and info.get("pix_fmt") in ("yuv420p", "yuvj420p"):
+    if copy:
         cmd += ["-c:v", "copy"]  # only the container changes: very cheap
+    elif use_hw:
+        # decode on the CPU, scale, then encode on the GPU's video engine
+        cmd += ["-vf", "scale='min(1920,iw)':-2,format=nv12,hwupload", "-c:v", "h264_vaapi",
+                "-qp", "24", "-g", "50"]
     else:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                 "-vf", "scale='min(1920,iw)':-2"]
     cmd += ["-c:a", "aac", "-b:a", "192k", "-ac", "2",
             "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
-    return cmd, "video/mp4"
+    return cmd, "video/mp4", use_hw
 
 
 # --------------------------------------------------------------- subtitles

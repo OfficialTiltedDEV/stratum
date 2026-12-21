@@ -70,7 +70,7 @@ function skeleton() {
   $('#root').innerHTML = `<div class="dash" id="dash">
    <header class="top">
     <div class="brand">${MARK}STRATUM</div>
-    <div class="host"><span class="led" id="led"></span><span id="host">—</span><span class="state" id="state">ONLINE</span></div>
+    <div class="host"><span class="led" id="led"></span><span id="host">—</span><span class="state" id="state">ONLINE</span><span class="alert-pill" id="alert-pill"></span></div>
     <div class="meta" id="meta"></div>
     <div class="grow"></div>
     <div class="clock"><div class="t" id="time">--:--</div><div class="d" id="date"></div></div>
@@ -96,7 +96,7 @@ function skeleton() {
     <section class="tile t-sto"><h2>Storage<span class="r" id="sto-sum"></span></h2><div class="vols" id="vols"></div></section>
     <section class="tile t-sys"><h2>System</h2>
      <div class="status"><div><div class="sub-h">services</div><div class="list" id="svcs"></div></div>
-      <div><div class="sub-h">sensors</div><div class="list" id="temps"></div></div></div>
+      <div><div class="sub-h">disks &amp; sensors</div><div class="list" id="temps"></div></div></div>
      <div class="lib"><div><b id="lib-v">–</b><span>videos</span></div><div><b id="lib-a">–</b><span>tracks</span></div><div><b id="lib-i">–</b><span>photos</span></div></div></section>
    </main>
    <footer class="foot"><span id="foot-l"></span><span id="foot-r"></span></footer></div>`;
@@ -171,11 +171,19 @@ function render(s) {
      <span>${esc(v.name)}</span><b style="color:${v.state === 'active' ? 'var(--ok)' : v.state === 'failed' ? 'var(--bad)' : 'var(--faint)'}">${esc(v.state)}</b></div>`).join('')
     : '<div class="none">none monitored</div>';
   const raid = s.raid.map(r => `<div class="it"><span class="led ${r.degraded ? 'bad' : ''}"></span><span>${esc(r.name)} ${esc(r.level)}</span><b>${r.degraded ? 'DEGRADED' : 'ok'}</b></div>`).join('');
-  $('#temps').innerHTML = raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
-     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid ? '' : '<div class="none">no sensors</div>'));
+  const disks = (s.disk_health || []).map(d => `<div class="it"><span class="led ${d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : d.status === 'ok' ? '' : 'off'}"></span>
+     <span>${esc(d.model)}</span><b>${d.life_left != null ? d.life_left + '%' : d.status}</b></div>`).join('');
+  const al = s.alerts || [], crit = al.some(a => a.severity === 'crit'), warn = al.some(a => a.severity === 'warn');
+  const pill = $('#alert-pill');
+  pill.textContent = al.length ? `${al.length} ALERT${al.length > 1 ? 'S' : ''}` : '';
+  pill.className = 'alert-pill' + (crit ? ' crit' : warn ? ' warn' : al.length ? ' info' : '');
+  $('#temps').innerHTML = disks + raid + (s.temperatures.slice(0, 5).map(x => `<div class="it"><span>${esc(x.label)}</span>
+     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('') || (raid || disks ? '' : '<div class="none">no sensors</div>'));
   const lib = s.library || {};
   $('#lib-v').textContent = lib.video ?? '–'; $('#lib-a').textContent = lib.audio ?? '–'; $('#lib-i').textContent = lib.image ?? '–';
-  $('#foot-l').textContent = `${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`;
+  const top = al[0];
+  $('#foot-l').innerHTML = top ? `<span style="color:${top.severity === 'crit' ? 'var(--bad)' : top.severity === 'warn' ? 'var(--warn)' : 'var(--dim)'}">⚠ ${esc(top.title)}</span>`
+    : esc(`${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`);
   $('#foot-r').textContent = `stratum v${s.version} · updated ${new Date().toLocaleTimeString([], {hour12: false})}`;
 }
 

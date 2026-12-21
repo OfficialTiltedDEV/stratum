@@ -1,0 +1,7 @@
+[Unit]
+Description=Stratum: run actions requested by an admin
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py --data /var/lib/stratum actions
+TimeoutStartSec=2h

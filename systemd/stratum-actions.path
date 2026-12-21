@@ -1,0 +1,9 @@
+[Unit]
+Description=Stratum: watch for actions requested by an admin (refresh, install updates, restart)
+
+[Path]
+PathExistsGlob=/var/lib/stratum/actions/*
+Unit=stratum-actions.service
+
+[Install]
+WantedBy=multi-user.target

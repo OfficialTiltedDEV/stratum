@@ -22,7 +22,8 @@ sys.path.insert(0, HERE)
 
 import time  # noqa: E402
 
-from app import VERSION, files, media, web  # noqa: E402
+from app import VERSION, files, health, media, web  # noqa: E402
+from app.alerts import Alerts  # noqa: E402
 from app.stats import Sampler  # noqa: E402
 from app.store import Store, StoreError  # noqa: E402
 
@@ -59,8 +60,18 @@ def main():
     d = sub.add_parser("deluser", help="delete an account")
     d.add_argument("name")
     sub.add_parser("users", help="list accounts")
+    sub.add_parser("collect", help="(root) refresh disk health and update status")
+    sub.add_parser("actions", help="(root) run actions requested from the web page")
 
     args = ap.parse_args()
+    if args.cmd in ("collect", "actions"):
+        # Root helpers: no accounts or settings needed, just the data folder.
+        os.makedirs(args.data, exist_ok=True)
+        if args.cmd == "collect":
+            health.collect(args.data)
+        else:
+            health.run_actions(args.data)
+        return
     store = Store(args.data)
 
     try:
@@ -98,7 +109,11 @@ def main():
             time.sleep(3600)
     threading.Thread(target=janitor, daemon=True).start()
 
-    httpd = web.serve(web.App(store, sampler, library), args.host, args.port)
+    alerts = Alerts(store, sampler)
+    threading.Thread(target=alerts.run, daemon=True).start()
+    threading.Thread(target=media.detect_hw, daemon=True).start()
+
+    httpd = web.serve(web.App(store, sampler, library, alerts), args.host, args.port)
     print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
     if not media.FFMPEG:
         print("ffmpeg not found: no thumbnails, and MKV/AVI/HEVC videos won't play in the browser.",

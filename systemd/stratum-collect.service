@@ -1,0 +1,9 @@
+[Unit]
+Description=Stratum: refresh disk health (SMART) and update status
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 /opt/stratum/stratum.py --data /var/lib/stratum collect
+Nice=10
+IOSchedulingClass=idle

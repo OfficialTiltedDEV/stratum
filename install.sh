@@ -9,8 +9,11 @@ command -v systemctl >/dev/null || { echo "systemd not found. Run 'python3 strat
 SRC=$(cd "$(dirname "$0")" && pwd)
 STORAGE=${STRATUM_STORAGE:-/srv/stratum}
 
+APT_UPDATED=""
 pkg_install() {
-  if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -y "$@"
+  if command -v apt-get >/dev/null; then
+    [ -n "$APT_UPDATED" ] || { apt-get update -q && APT_UPDATED=1; }
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
   elif command -v dnf >/dev/null; then dnf install -y "$@"
   elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed "$@"
   elif command -v zypper >/dev/null; then zypper --non-interactive install "$@"
@@ -27,7 +30,7 @@ fi
 echo "==> Installing program to /opt/stratum"
 rm -rf /opt/stratum.new
 mkdir -p /opt/stratum.new
-cp -r "$SRC/stratum.py" "$SRC/app" /opt/stratum.new/
+cp -r "$SRC/stratum.py" "$SRC/app" "$SRC/systemd" /opt/stratum.new/
 for f in setup-network-share.sh setup-remote-access.sh uninstall.sh stratum.service README.md; do
   if [ -f "$SRC/$f" ]; then cp "$SRC/$f" /opt/stratum.new/; fi
 done
@@ -42,6 +45,7 @@ done
 chown stratum:stratum "$STORAGE"
 
 install -d -o stratum -g stratum -m 0700 /var/lib/stratum
+install -d -o stratum -g stratum -m 0700 /var/lib/stratum/actions
 if [ ! -f /var/lib/stratum/config.json ]; then
   cat > /var/lib/stratum/config.json <<CFG
 {
@@ -99,10 +103,49 @@ if ! command -v ffmpeg >/dev/null; then
   esac
 fi
 
+echo "==> Disk health monitoring (smartmontools)"
+command -v smartctl >/dev/null 2>&1 || [ -x /usr/sbin/smartctl ] || pkg_install smartmontools ||
+  echo "Couldn't install smartmontools; disk health will show as unavailable."
+
+# Hardware video encoding: Intel Quick Sync through VA-API.
+if grep -q GenuineIntel /proc/cpuinfo 2>/dev/null; then
+  echo "==> Intel graphics drivers for hardware video encoding (Quick Sync)"
+  if command -v apt-get >/dev/null; then
+    pkg_install intel-media-va-driver i965-va-driver ||
+      echo "Couldn't install the Intel video drivers; Stratum will encode on the CPU instead."
+  elif command -v pacman >/dev/null; then pkg_install intel-media-driver libva-intel-driver || true
+  elif command -v zypper >/dev/null; then pkg_install intel-media-driver libva-intel-driver || true
+  else echo "Install your distribution's Intel VA-API driver (intel-media-driver) for hardware encoding."
+  fi
+fi
+for g in render video; do
+  getent group "$g" >/dev/null && usermod -aG "$g" stratum
+done
+
+# Automatic security updates.
+if command -v apt-get >/dev/null; then
+  echo "==> Automatic security updates (unattended-upgrades)"
+  pkg_install unattended-upgrades || echo "Couldn't install unattended-upgrades."
+  if command -v unattended-upgrade >/dev/null; then
+    cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT
+    echo "Security updates will now install automatically every day."
+  fi
+else
+  echo "Automatic updates: set them up with your distribution's tool (e.g. dnf-automatic on Fedora)."
+fi
+
 install -m 0644 /opt/stratum/stratum.service /etc/systemd/system/stratum.service
+for u in stratum-collect.service stratum-collect.timer stratum-actions.path stratum-actions.service; do
+  install -m 0644 "/opt/stratum/systemd/$u" "/etc/systemd/system/$u"
+done
 systemctl daemon-reload
 systemctl enable stratum >/dev/null 2>&1
+systemctl enable --now stratum-collect.timer stratum-actions.path >/dev/null 2>&1
 systemctl restart stratum
+systemctl start --no-block stratum-collect.service
 
 if [ -z "$(stratum users 2>/dev/null)" ]; then
   echo
