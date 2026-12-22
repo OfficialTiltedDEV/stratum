@@ -49,6 +49,10 @@ def entry(path, name):
             "mtime": int(st.st_mtime), "kind": "dir" if is_dir else media.kind(name)}
 
 
+# Folders the system or Windows keeps on a disk: not yours, can't (or shouldn't) be deleted.
+SYSTEM_DIRS = {"lost+found", "System Volume Information", "$RECYCLE.BIN"}
+
+
 def listdir(path):
     out = []
     try:
@@ -56,7 +60,7 @@ def listdir(path):
     except PermissionError:
         raise PathError(403, "The server has no permission to read this folder")
     for name in names:
-        if name.startswith(".stratum-"):
+        if name.startswith(".stratum-") or name in SYSTEM_DIRS:
             continue
         try:
             out.append(entry(os.path.join(path, name), name))
@@ -70,7 +74,7 @@ def search(base, start, query, limit=300):
     q = query.lower()
     out = []
     for root, dirs, fnames in os.walk(start):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SYSTEM_DIRS]
         for name in dirs + fnames:
             if q in name.lower():
                 p = os.path.join(root, name)
@@ -126,10 +130,19 @@ def receive_upload(base, folder, name, stream, length):
 
 
 def delete(path):
-    if os.path.isdir(path) and not os.path.islink(path):
-        shutil.rmtree(path)
-    else:
-        os.unlink(path)
+    if os.path.basename(path.rstrip("/")) == "lost+found":
+        raise PathError(403, "lost+found belongs to the disk itself (Linux uses it to repair files after a crash). "
+                             "It's empty, takes no space and can't be deleted.")
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+    except PermissionError as e:
+        bad = e.filename or path
+        inside = os.path.relpath(bad, os.path.dirname(path.rstrip("/"))) if bad else ""
+        raise PathError(403, f"No permission to delete “{inside}”: it belongs to another user. "
+                             "An admin can fix it with Disks → Fix permissions.")
 
 
 def walk_files(path):
