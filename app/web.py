@@ -33,6 +33,8 @@ STATIC = {"app.js": "application/javascript; charset=utf-8",
           "app.css": "text/css; charset=utf-8",
           "icon.svg": "image/svg+xml",
           "theme.js": "application/javascript; charset=utf-8",
+          "tv.js": "application/javascript; charset=utf-8",
+          "tv.css": "text/css; charset=utf-8",
           "themes.css": "text/css; charset=utf-8",
           "vendor/fonts/LICENSE.txt": "text/plain; charset=utf-8"}
 for _f in os.listdir(os.path.join(STATIC_DIR, "vendor", "fonts")) if os.path.isdir(os.path.join(STATIC_DIR, "vendor", "fonts")) else []:
@@ -131,6 +133,9 @@ ROUTES = {
     ("POST", "/api/tv/register"): ("tv_register", "public"),
     ("GET", "/api/tv/next"): ("tv_next", "public"),
     ("POST", "/api/tv/status"): ("tv_status", "public"),
+    ("GET", "/api/tv/library"): ("tv_library", "public"),
+    ("GET", "/api/tv/art"): ("tv_art", "public"),
+    ("POST", "/api/tv/play"): ("tv_play", "public"),
     ("GET", "/api/tvs"): ("tvs_get", "user"),
     ("POST", "/api/tvs/play"): ("tvs_play", "user"),
     ("POST", "/api/tvs/control"): ("tvs_control", "user"),
@@ -186,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
             self.user = store.session_user(self._cookie())
             if method in ("GET", "HEAD") and path in ("/", "/index.html"):
                 return self._send_static("index.html", "text/html; charset=utf-8")
+            if method in ("GET", "HEAD") and path in ("/tv", "/tv/"):
+                return self._send_static("tv.html", "text/html; charset=utf-8")
             if method in ("GET", "HEAD") and path in ("/panel", "/panel/"):
                 return self._send_static("panel.html", "text/html; charset=utf-8")
             if method in ("GET", "HEAD") and path.startswith("/static/"):
@@ -831,7 +838,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------- Stratum TV (Raspberry Pi players)
 
     def _tv(self):
-        tv = self.app.players.check(self.headers.get("X-Stratum-TV", ""))
+        tv = self.app.players.check(self.headers.get("X-Stratum-TV", "")
+                                    or (self._arg("tv", "", False) if self.command == "GET" else ""))  # <img> can't send headers
         if not tv:
             raise HttpError(401, "Unknown TV: set it up again with a new code")
         return tv
@@ -848,6 +856,81 @@ class Handler(BaseHTTPRequestHandler):
     def tv_next(self):
         tv = self._tv()
         self._json({"command": self.app.players.next_command(tv, wait=25)})
+
+    def _tv_user(self, tv):
+        u = self.app.store.get_user(self.app.players.user(tv) or "")
+        if not u:
+            raise HttpError(403, "The account this TV was set up with doesn't exist any more: add the TV again")
+        return u
+
+    def tv_library(self):
+        tv = self._tv()
+        u = self._tv_user(tv)
+        items = self.app.library.get("video", self.app.store.shares_for(u))
+        allm = self.app.meta.all() if getattr(self.app, "meta", None) else {}
+        prog = {f"{p['share']}\n{p['path']}": p for p in self.app.store.get_progress(u["name"])}
+        out = []
+        for i in items:
+            k = f"{i['share']}\n{i['path']}"
+            m = _meta_brief(allm.get(k), overview=True) or {}
+            p = prog.get(k)
+            out.append({"share": i["share"], "path": i["path"], "name": i["name"], "folder": i["folder"], "mtime": i["mtime"],
+                        "title": m.get("title") or os.path.splitext(i["name"])[0], "year": m.get("year"),
+                        "rating": m.get("rating"), "overview": m.get("overview") or "", "poster": bool(m.get("poster")),
+                        "episode": m.get("episode"), "kind": m.get("kind"),
+                        "pos": p["pos"] if p else 0, "dur": p["dur"] if p else 0, "watched_at": p["t"] if p else 0})
+        self._json({"tv": self.app.players.name(tv), "user": u["name"], "items": out,
+                    "scanning": self.app.library.scanning})
+
+    def tv_art(self):
+        tv = self._tv()
+        u = self._tv_user(tv)
+        share = self.app.store.get_share(u, self._arg("share"))
+        if not share:
+            raise HttpError(404, "No such share")
+        rel = self._arg("path")
+        if self._arg("poster", "1", False) == "1" and getattr(self.app, "meta", None):
+            poster = self.app.meta.poster_path(share["name"], rel)
+            if poster:
+                return self._send_file(poster, ctype="image/jpeg")
+        path = files.resolve(share["path"], rel)
+        night = bool(self.app.now and self.app.now.is_movie_night())
+        thumb = media.thumbnail(path, "video", self.app.store.cache_dir, cached_only=night) if media.kind(path) == "video" else None
+        if not thumb:
+            raise HttpError(404, "No picture")
+        self._send_file(thumb, ctype="image/jpeg")
+
+    def tv_play(self):
+        tv = self._tv()
+        u = self._tv_user(tv)
+        b = self._body_json()
+        share = self.app.store.get_share(u, b.get("share"))
+        if not share:
+            raise HttpError(404, "No such share")
+        self._cast_to(tv, u["name"], share, b.get("path", ""), b.get("resume"))
+        self._json({"ok": True})
+
+    def _cast_to(self, tv, user_name, share, rel_in, resume):
+        abs_path = files.resolve(share["path"], rel_in)
+        if not os.path.isfile(abs_path):
+            raise HttpError(404, "That file isn't there any more")
+        rel = files.rel_of(share["path"], abs_path)
+        name = os.path.basename(abs_path)
+        token = self.app.players.new_cast(user_name, share["name"], rel, abs_path, name, tv)
+        ip = (stats.local_ips() or ["127.0.0.1"])[0]
+        url = f"http://{ip}:{self.server.server_address[1]}/api/cast/{token}/{urllib.parse.quote(name)}"
+        m = self.app.meta.get(share["name"], rel) if getattr(self.app, "meta", None) else None
+        title = (m or {}).get("title") if (m or {}).get("status") == "ok" else None
+        try:
+            resume = max(0.0, float(resume or 0))
+        except (TypeError, ValueError):
+            resume = 0.0
+        try:
+            self.app.players.send(tv, {"op": "play", "url": url, "cast": token, "resume": resume,
+                                       "title": title or os.path.splitext(name)[0]})
+        except players.PlayerError as e:
+            raise HttpError(409, str(e))
+        print(f"tv: '{user_name}' plays {rel!r} on {self.app.players.name(tv)}", flush=True)
 
     def tv_status(self):
         self.app.players.report(self._tv(), self._body_json())
@@ -867,26 +950,7 @@ class Handler(BaseHTTPRequestHandler):
     def tvs_play(self):
         b = self._body_json()
         share = self._share(b.get("share"))
-        abs_path = files.resolve(share["path"], b.get("path", ""))
-        if not os.path.isfile(abs_path):
-            raise HttpError(404, "That file isn't there any more")
-        rel = files.rel_of(share["path"], abs_path)
-        name = os.path.basename(abs_path)
-        token = self.app.players.new_cast(self.user["name"], share["name"], rel, abs_path, name, b.get("tv"))
-        ip = (stats.local_ips() or ["127.0.0.1"])[0]
-        url = f"http://{ip}:{self.server.server_address[1]}/api/cast/{token}/{urllib.parse.quote(name)}"
-        m = self.app.meta.get(share["name"], rel) if getattr(self.app, "meta", None) else None
-        title = (m or {}).get("title") if (m or {}).get("status") == "ok" else None
-        try:
-            resume = max(0.0, float(b.get("resume") or 0))
-        except (TypeError, ValueError):
-            resume = 0.0
-        try:
-            self.app.players.send(b.get("tv"), {"op": "play", "url": url, "cast": token, "resume": resume,
-                                                "title": title or os.path.splitext(name)[0]})
-        except players.PlayerError as e:
-            raise HttpError(409, str(e))
-        print(f"tv: '{self.user['name']}' plays {rel!r} on {self.app.players.name(b.get('tv'))}", flush=True)
+        self._cast_to(b.get("tv"), self.user["name"], share, b.get("path", ""), b.get("resume"))
         self._json({"ok": True})
 
     def tvs_control(self):
@@ -905,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def tvs_add(self):
-        code = self.app.players.new_setup_code(self._body_json().get("name"))
+        code = self.app.players.new_setup_code(self._body_json().get("name"), self.user["name"])
         ip = (stats.local_ips() or ["127.0.0.1"])[0]  # the Pi is on the home network: give it the LAN address
         self._json({"code": code, "expires_in": players.SETUP_TTL, "server": f"http://{ip}:{self.server.server_address[1]}"})
 

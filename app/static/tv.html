@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stratum TV</title>
+<link rel="icon" href="static/icon.svg">
+<script src="static/theme.js"></script>
+<link rel="stylesheet" href="static/themes.css">
+<link rel="stylesheet" href="static/tv.css">
+</head>
+<body>
+<div id="backdrop"><img id="bd-img" alt=""></div>
+<header class="bar">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>STRATUM <b>TV</b></div>
+  <div class="stats" id="stats"></div>
+  <div class="clock"><b id="clock">--:--</b><span id="date"></span></div>
+</header>
+<main id="home">
+  <section class="hero" id="hero"></section>
+  <div class="rows" id="rows"><div class="hint">Loading your films…</div></div>
+</main>
+<div id="detail" hidden></div>
+<div id="saver" hidden><img id="sv-a" alt=""><img id="sv-b" alt=""><div class="sv-text"><b id="sv-clock"></b><span id="sv-date"></span><div id="sv-stats"></div></div></div>
+<div id="toast" hidden></div>
+<script src="static/tv.js"></script>
+</body>
+</html>

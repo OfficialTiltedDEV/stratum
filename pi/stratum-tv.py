@@ -10,6 +10,7 @@ TV's own remote.
     stratum-tv.py --register http://SERVER:8088 CODE    (done once by the installer)
     stratum-tv.py                                        (the service)
 """
+import http.server
 import json
 import os
 import shutil
@@ -121,11 +122,79 @@ class Mpv:
             self.stop()
 
 
-def cec_remote(player):
+class Keys:
+    """Remote-control keys for the TV page (when no film plays), served on 127.0.0.1 only."""
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.items = []  # (n, key)
+        self.n = 0
+
+    def push(self, key):
+        with self.cond:
+            self.n += 1
+            self.items.append((self.n, key))
+            del self.items[:-50]
+            self.cond.notify_all()
+
+    def since(self, after, wait=25):
+        deadline = time.time() + wait
+        with self.cond:
+            while not any(n > after for n, _ in self.items) and time.time() < deadline:
+                self.cond.wait(deadline - time.time())
+            return [{"n": n, "key": k} for n, k in self.items if n > after], self.n
+
+
+def key_server(keys, player, port=8765):
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _cors(self):
+            # the TV page comes from the Stratum server; allow it to ask this Pi (Private Network Access)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def do_GET(self):
+            if not self.path.startswith("/keys"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            try:
+                after = int(self.path.split("after=", 1)[1].split("&")[0]) if "after=" in self.path else -1
+            except ValueError:
+                after = -1
+            if after < 0:
+                items, last = [], keys.n  # first call: just learn where we are
+            else:
+                items, last = keys.since(after)
+            body = json.dumps({"keys": items, "last": last, "playing": player.playing()}).encode()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv.daemon_threads = True
+    srv.serve_forever()
+
+
+def cec_remote(player, keys=None):
     """The TV's own remote through HDMI-CEC (if the TV and cec-client support it)."""
     if not shutil.which("cec-client"):
         return
-    keys = {"play": ("playpause", 0), "pause": ("playpause", 0), "select": ("playpause", 0),
+    ui = keys
+    ui_keys = {"up": "up", "down": "down", "left": "left", "right": "right", "select": "enter", "play": "enter",
+               "exit": "back", "back": "back", "return": "back", "stop": "back"}
+    playing_keys = {"play": ("playpause", 0), "pause": ("playpause", 0), "select": ("playpause", 0),
             "right": ("seek", 30), "fast forward": ("seek", 30), "left": ("seek", -30), "rewind": ("seek", -30),
             "up": ("seek", 300), "down": ("seek", -300), "stop": ("stop", 0), "exit": ("stop", 0), "back": ("stop", 0)}
     while True:
@@ -136,8 +205,11 @@ def cec_remote(player):
                 if "key pressed:" not in line or "duration" in line:
                     continue
                 key = line.split("key pressed:", 1)[1].split("(")[0].strip().lower()
-                if key in keys and player.playing():
-                    player.do(*keys[key])
+                if player.playing():
+                    if key in playing_keys:
+                        player.do(*playing_keys[key])
+                elif ui and key in ui_keys:
+                    ui.push(ui_keys[key])  # the TV page moves around with it
         except OSError:
             pass
         time.sleep(30)
@@ -170,7 +242,9 @@ def main():
     cfg = load_config()
     player = Mpv()
     threading.Thread(target=reporter, args=(cfg, player), daemon=True).start()
-    threading.Thread(target=cec_remote, args=(player,), daemon=True).start()
+    keys = Keys()
+    threading.Thread(target=key_server, args=(keys, player), daemon=True).start()
+    threading.Thread(target=cec_remote, args=(player, keys), daemon=True).start()
     log(f"Stratum TV {VERSION} for '{cfg.get('name')}' at {cfg['server']}")
     while True:
         try:

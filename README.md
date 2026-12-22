@@ -265,7 +265,11 @@ copied in with `sudo`, belong to another user, and Stratum runs as its own restr
 
 A Raspberry Pi (a Pi 5 with 2 GB is plenty) connected to a TV with HDMI becomes a Stratum player:
 
-- **When idle**, the TV shows your Stratum **overview** (like the tablet panel, at TV size).
+- **Its own TV interface**: a poster wall of your films (Continue watching, Recently added, Movies, and a
+  shelf per folder) with the focused film's poster blurred behind it, a detail page with **Play** or
+  **Resume**, and a small strip with the clock and server stats (CPU, temperatures, watts, today's power
+  cost, alerts, what plays elsewhere). Use the **TV remote** (HDMI-CEC: arrows, OK, back) or a keyboard.
+- **Screensaver** after 4 idle minutes: a big clock and slowly drifting posters, with the server's stats.
 - **Play on TV**: open a film in Stratum on your phone and press **Play on TV**. The Pi plays the original file
   full-screen with mpv (MKV, HEVC, 4K, surround; nothing is converted) and continues where you left off.
   Your phone shows a remote (pause, ±30 s, volume, stop); the TV's own remote works too if the TV

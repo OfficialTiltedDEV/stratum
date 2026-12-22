@@ -53,13 +53,13 @@ class Players:
             out.append({"id": t["id"], "name": t["name"], "created": t["created"], "status": st})
         return out
 
-    def new_setup_code(self, name):
+    def new_setup_code(self, name, user=""):
         name = (name or "").strip()[:40] or "TV"
         with self.lock:
             now = time.time()
             self.setup_codes = {c: v for c, v in self.setup_codes.items() if v["expires"] > now}
             code = f"{secrets.randbelow(10 ** 6):06d}"
-            self.setup_codes[code] = {"name": name, "expires": now + SETUP_TTL}
+            self.setup_codes[code] = {"name": name, "user": user, "expires": now + SETUP_TTL}
         return code
 
     def register(self, code, ip=""):
@@ -78,7 +78,8 @@ class Players:
         token = secrets.token_urlsafe(32)
         tv_id = secrets.token_hex(4)
         with self.store.lock:
-            self._tvs().append({"id": tv_id, "name": v["name"], "hash": _hash(token), "created": int(time.time())})
+            self._tvs().append({"id": tv_id, "name": v["name"], "hash": _hash(token), "created": int(time.time()),
+                                "user": v.get("user", "")})
             # its screen shows the overview: let the same token in as a display panel
             self.store.config.data.setdefault("panels", []).append(
                 {"id": "tv-" + tv_id, "name": v["name"] + " (TV screen)", "hash": self.store._key(token),
@@ -102,6 +103,10 @@ class Players:
                 raise PlayerError("No such TV")
             self.store.config.save()
         self.status.pop(tv_id, None)
+
+    def user(self, tv_id):
+        """The account a TV watches as (whose library and progress it uses): the admin who added it."""
+        return next((t.get("user") for t in self._tvs() if t["id"] == tv_id), None)
 
     def name(self, tv_id):
         return next((t["name"] for t in self._tvs() if t["id"] == tv_id), None)

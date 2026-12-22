@@ -56,7 +56,7 @@ cat > "$DIR/session.sh" <<EOF
 #!/bin/sh
 $BROWSER --kiosk --ozone-platform=wayland --noerrdialogs --disable-infobars --no-first-run \\
   --disable-session-crashed-bubble --password-store=basic --check-for-update-interval=31536000 \\
-  --user-data-dir=/home/$USER_TV/.stratum-tv-browser "$SERVER/panel#tv=$TOKEN" &
+  --user-data-dir=/home/$USER_TV/.stratum-tv-browser "$SERVER/tv#tv=$TOKEN" &
 exec python3 $DIR/stratum-tv.py
 EOF
 chown root:"$USER_TV" "$DIR/session.sh"; chmod 750 "$DIR/session.sh"   # holds the TV's token
