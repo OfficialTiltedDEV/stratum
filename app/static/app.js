@@ -785,10 +785,18 @@ async function viewWatch(parts) {
       <div class="mi-body">${ok ? `<div class="mi-title">${esc(m.title)}${m.episode ? ' · ' + esc(m.episode) : ''} <span class="sub">${m.year || ''}</span></div>
         <div class="sub">${m.rating ? '★ ' + m.rating + ' · ' : ''}${m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${esc(m.source)}</a>` : esc(m.source || '')}</div>
         <p class="mi-overview">${esc(m.overview || '')}</p>`
-        : `<div class="sub">${m ? (m.status === 'error' ? "Couldn't look up this title right now (is the server online?)." : `No match found for “${esc(m.query || '')}”.`) : 'Looking up movie information…'}</div>`}
-        ${ME.user.admin ? `<button data-fix>${icon('edit')} Fix match</button>` : ''}</div>`;
+        : `<div class="sub">${m ? (m.status === 'removed' ? "Poster and movie info removed: the video's own picture is shown. Use Fix match to look it up again."
+            : m.status === 'error' ? "Couldn't look up this title right now (is the server online?)." : `No match found for “${esc(m.query || '')}”.`) : 'Looking up movie information…'}</div>`}
+        ${ME.user.admin ? `<div class="toolbar" style="margin:8px 0 0"><button data-fix>${icon('edit')} Fix match</button>
+          ${ok ? `<button data-unposter>${icon('x')} Remove poster</button>` : ''}</div>` : ''}</div>`;
     const anchor = $('.watch .meta'); if (!anchor) return;
     anchor.after(box);
+    const rm = box.querySelector('[data-unposter]');
+    if (rm) rm.onclick = async () => {
+      if (!confirm('Remove the poster and movie info for this video? Its own picture is shown instead, and Stratum won\'t look it up again (Fix match can).')) return;
+      try { await api('api/media/meta/remove', {method: 'POST', body: {share, path}}); toast('poster removed'); navigate(); }
+      catch (err) { fail(err); }
+    };
     const fx = box.querySelector('[data-fix]');
     if (fx) fx.onclick = () => {
       const md = modal(`<h3>Fix movie information</h3><form class="form" style="max-width:none">

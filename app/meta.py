@@ -198,6 +198,17 @@ class Meta:
         self._save(share, path, kind, title.strip(), year, ep, res, manual=True)
         return self.get(share, path)
 
+    def remove(self, share, path):
+        """No poster or movie info for this video: show its own picture and don't look it up again."""
+        kind, title, year, ep = parse_name(path)
+        old = self.get(share, path) or {}
+        with self.lock:
+            self.file.data[self.key(share, path)] = {
+                "kind": old.get("kind") or kind, "query": old.get("query") or title, "query_year": old.get("query_year") or year,
+                "episode": old.get("episode") or ep, "t": int(time.time()), "manual": True, "status": "removed"}
+            self.file.save()
+        return self.get(share, path)
+
     def _save(self, share, path, kind, title, year, episode, res, manual=False, error=None):
         entry = {"kind": kind, "query": title, "query_year": year, "episode": episode, "t": int(time.time()),
                  "manual": manual, "status": "ok" if res else ("error" if error else "none")}

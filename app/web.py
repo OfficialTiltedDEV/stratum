@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import shutil
+import string
 import subprocess
 import threading
 import time
@@ -105,6 +106,7 @@ ROUTES = {
     ("GET", "/api/media/poster"): ("media_poster", "user"),
     ("GET", "/api/media/meta"): ("media_meta", "user"),
     ("POST", "/api/media/meta/fix"): ("media_meta_fix", "admin"),
+    ("POST", "/api/media/meta/remove"): ("media_meta_remove", "admin"),
     ("GET", "/api/admin/meta"): ("meta_settings", "admin"),
     ("POST", "/api/admin/meta"): ("meta_save", "admin"),
     ("POST", "/api/media/hls"): ("hls_start", "user"),
@@ -927,6 +929,12 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(502, f"Couldn't look it up: {e}")
         self._json({"meta": m})
 
+    def media_meta_remove(self):
+        b = self._body_json()
+        share = self._share(b.get("share"))
+        rel = files.rel_of(share["path"], files.resolve(share["path"], b.get("path", "")))
+        self._json({"meta": self.app.meta.remove(share["name"], rel)})
+
     def meta_settings(self):
         self._json(self.app.meta.public_settings())
 
@@ -1224,7 +1232,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def _meta_brief(m, overview=False):
     if not m or m.get("status") != "ok":
-        return {"title": m.get("query"), "episode": m.get("episode"), "kind": m.get("kind")} if m else None
+        q = m.get("query") if m else None
+        if q and q.isupper():  # from an ALL-CAPS file name: "RUSH HOUR" -> "Rush Hour"
+            q = string.capwords(q.lower())
+        return {"title": q, "episode": m.get("episode"), "kind": m.get("kind")} if m else None
     out = {k: m.get(k) for k in ("title", "year", "rating", "kind", "episode", "source")}
     out["poster"] = bool(m.get("poster"))
     if overview:

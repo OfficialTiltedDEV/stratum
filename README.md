@@ -290,6 +290,8 @@ and fetches the poster, description and rating in the background.
   access token under **Administration → Movie information**, with your language (e.g. `nb-NO`).
 
 Wrong match? Open the movie and click **Fix match** (admins) to correct the title, year or type.
+Don't want a poster at all (home videos, a wrong picture)? Click **Remove poster**: the video shows its own
+picture again and isn't looked up any more, until you use **Fix match**.
 
 ## Now playing on the tablet
 
