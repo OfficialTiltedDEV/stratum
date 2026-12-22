@@ -74,7 +74,8 @@ html[data-theme="silver"]{--bg:#c9ced4;--bg2:#c3c8cf;--panel:#e9ecef;--panel2:#d
  --sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--r:8px;color-scheme:light}
 html[data-theme="silver"] body{background-color:#c9ced4!important;
  background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.10) 0 1px,rgba(0,0,0,.035) 1px 2px,transparent 2px 4px),
- linear-gradient(180deg,#dfe3e7 0%,#c4c9d0 45%,#b9bfc6 100%)!important;background-attachment:fixed!important}
+ linear-gradient(180deg,#dfe3e7 0%,#c4c9d0 45%,#b9bfc6 100%)!important;background-attachment:fixed!important;
+ background-size:4px 100%,100% 100%!important;background-repeat:repeat,no-repeat!important}
 html[data-theme="silver"] .panel,html[data-theme="silver"] .tile{background:linear-gradient(180deg,#f6f7f9 0%,#e4e7eb 55%,#d8dce1 100%)!important;
  border:1px solid #9aa2ac!important;box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.08),0 1px 0 rgba(255,255,255,.6),0 6px 16px rgba(30,40,55,.18)!important}
 html[data-theme="silver"] .ph,html[data-theme="silver"] .tile h2{color:#3f464f!important;text-shadow:0 1px 0 rgba(255,255,255,.9);letter-spacing:.14em}
