@@ -149,9 +149,6 @@ def main():
     meta = Meta(store, library, paused=now.is_movie_night)
     threading.Thread(target=meta.run, daemon=True).start()
     app = web.App(store, sampler, library, alerts, energy, devices, now, hls)
-    from app import torrents
-    app.torrents = torrents.Torrents(store, library, now, energy)
-    threading.Thread(target=app.torrents.run, daemon=True).start()
     from app import lights
     app.lights = lights.Publisher(store, alerts, now)
     threading.Thread(target=app.lights.run, daemon=True).start()

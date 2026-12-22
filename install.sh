@@ -68,7 +68,7 @@ echo "==> Installing program to /opt/stratum"
 rm -rf /opt/stratum.new
 mkdir -p /opt/stratum.new
 cp -r "$SRC/stratum.py" "$SRC/app" "$SRC/systemd" /opt/stratum.new/
-for f in setup-network-share.sh setup-remote-access.sh setup-dlna.sh setup-nvidia.sh setup-downloads.sh uninstall.sh stratum.service README.md; do
+for f in setup-network-share.sh setup-remote-access.sh setup-dlna.sh setup-nvidia.sh uninstall.sh stratum.service README.md; do
   if [ -f "$SRC/$f" ]; then cp "$SRC/$f" /opt/stratum.new/; fi
 done
 find /opt/stratum.new -name __pycache__ -prune -exec rm -rf {} +
@@ -116,7 +116,6 @@ cat > /usr/local/bin/stratum <<'CMD'
 #   sudo stratum network-share     Windows/Mac network drive (Samba)
 #   sudo stratum dlna              let smart TVs find your movies (DLNA)
 #   sudo stratum nvidia            use an NVIDIA graphics card for video conversion
-#   sudo stratum downloads [remove] torrent downloads in Stratum (Transmission)
 #   sudo stratum adduser NAME [--admin] [--readonly] | passwd NAME | deluser NAME | users
 if [ "$(id -u)" -ne 0 ]; then echo "Run with sudo:  sudo stratum $*"; exit 1; fi
 case "$1" in
@@ -128,7 +127,6 @@ case "$1" in
   network-share) exec sh /opt/stratum/setup-network-share.sh ;;
   dlna) exec sh /opt/stratum/setup-dlna.sh ;;
   nvidia) exec sh /opt/stratum/setup-nvidia.sh ;;
-  downloads) shift; exec sh /opt/stratum/setup-downloads.sh "$@" ;;
 esac
 cd /
 exec runuser -u stratum -- env STRATUM_DATA=/var/lib/stratum python3 /opt/stratum/stratum.py "$@"

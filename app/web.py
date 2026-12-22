@@ -1,6 +1,5 @@
 """HTTP server: serves the web app and the JSON API."""
 
-import base64
 import json
 import mimetypes
 import os
@@ -129,10 +128,6 @@ ROUTES = {
     ("POST", "/api/admin/action"): ("admin_action", "admin"),
     ("GET", "/api/fans"): ("fans_get", "user"),
     ("POST", "/api/admin/fans"): ("fans_save", "admin"),
-    ("GET", "/api/downloads"): ("downloads_get", "admin"),
-    ("POST", "/api/downloads/add"): ("downloads_add", "admin"),
-    ("POST", "/api/downloads/action"): ("downloads_action", "admin"),
-    ("POST", "/api/downloads/settings"): ("downloads_settings", "admin"),
     ("GET", "/api/lights"): ("lights_get", "user"),
     ("POST", "/api/admin/lights"): ("lights_save", "admin"),
     ("POST", "/api/admin/lights/test"): ("lights_test", "admin"),
@@ -822,87 +817,6 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.theme_changed:
             self.app.theme_changed.notify_all()
         self._json({"theme": theme})
-
-    # ---------------------------------------------------- downloads (Transmission)
-
-    def _download_dests(self):
-        """Where downloads may go: each writable share, and the folders right inside it."""
-        out = []
-        for sh in self.app.store.all_shares():
-            if not os.path.isdir(sh["path"]) or not self.app.store.can_write(self.user, sh):
-                continue
-            out.append({"label": sh["name"], "path": os.path.realpath(sh["path"]), "media": bool(sh.get("media"))})
-            try:
-                for n in sorted(os.listdir(sh["path"]), key=str.lower):
-                    p = os.path.join(sh["path"], n)
-                    if os.path.isdir(p) and not n.startswith(".") and n not in files.SYSTEM_DIRS:
-                        out.append({"label": f"{sh['name']} / {n}", "path": os.path.realpath(p), "media": bool(sh.get("media"))})
-            except OSError:
-                pass
-        return out
-
-    def downloads_get(self):
-        t = self.app.torrents
-        data = {"installed": t.installed(), "settings": t.settings(), "dests": self._download_dests(),
-                "error": None, "torrents": [], "down": 0, "up": 0}
-        hours, spot = t.cheap_window()
-        data["cheap_hours"], data["cheap_from_prices"] = sorted(hours), spot
-        try:
-            data["prices_today"] = self.app.energy.summary().get("prices_today") if self.app.energy else None
-        except Exception:
-            data["prices_today"] = None
-        if data["installed"]:
-            try:
-                data.update(t.overview())
-                labels = {x["path"]: x["label"] for x in data["dests"]}
-                for x in data["torrents"]:
-                    x["where"] = labels.get(os.path.realpath(x["dir"]), os.path.basename(x["dir"].rstrip("/")))
-                    try:
-                        x["free"] = shutil.disk_usage(x["dir"]).free
-                    except OSError:
-                        x["free"] = None
-            except Exception as e:
-                data["error"] = str(e)
-        dest0 = data["dests"][0]["path"] if data["dests"] else None
-        try:
-            data["free"] = shutil.disk_usage(dest0).free if dest0 else None
-        except OSError:
-            data["free"] = None
-        self._json(data)
-
-    def downloads_add(self):
-        b = self._body_json()
-        dests = {d["path"]: d for d in self._download_dests()}
-        folder = os.path.realpath(str(b.get("folder", "")))
-        if folder not in dests:
-            raise HttpError(400, "Choose where to save it")
-        try:
-            r = self.app.torrents.add(folder, b.get("link"), b.get("torrent"))
-        except (ValueError, base64.binascii.Error) as e:
-            raise HttpError(400, str(e))
-        except Exception as e:
-            raise HttpError(502, str(e))
-        print(f"downloads: admin '{self.user['name']}' added {r.get('name')!r} -> {folder}", flush=True)
-        self._json(r)
-
-    def downloads_action(self):
-        b = self._body_json()
-        try:
-            self.app.torrents.act(b.get("ids") or [], b.get("op"))
-        except ValueError as e:
-            raise HttpError(400, str(e))
-        except Exception as e:
-            raise HttpError(502, str(e))
-        self._json({"ok": True})
-
-    def downloads_settings(self):
-        try:
-            s = self.app.torrents.save_settings(self._body_json())
-        except ValueError as e:
-            raise HttpError(400, str(e))
-        except Exception as e:
-            raise HttpError(502, str(e))
-        self._json({"settings": s})
 
     # ---------------------------------------------------- status light
 
