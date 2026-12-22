@@ -209,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self._error(404, "File not found")
         except PermissionError:
-            self._error(403, "The server has no permission for that file or folder")
+            self._error(403, "The server has no permission for that file or folder: it belongs to another user. "
+                             "An admin can fix it with Disks → Fix permissions.")
         except Exception:
             traceback.print_exc()
             self._error(500, "Internal server error")

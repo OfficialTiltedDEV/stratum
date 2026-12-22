@@ -1456,7 +1456,8 @@ function modal(html) {
 async function viewDisks() {
   if (!ME.user.admin) return viewDashboard();
   view().innerHTML = pageHead('storage / disks', 'Disks', 'Set up new drives, attach drives that already have files, and detach drives safely.',
-    `<button id="dk-refresh">${icon('refresh')} Look for disks</button>`) + '<div id="dk-status"></div><div id="dk-list"><div class="empty">loading…</div></div>';
+    `<button id="dk-perms" title="Let Stratum rename and delete every file in your shares">${icon('key')} Fix permissions</button>
+     <button id="dk-refresh">${icon('refresh')} Look for disks</button>`) + '<div id="dk-status"></div><div id="dk-list"><div class="empty">loading…</div></div>';
   let data = null, pollTimer = null, wasBusy = false;
   const state = {system: ['System disk', '', 'Debian runs from this disk. Stratum never changes it.'],
     stratum: ['In use by Stratum', 'good', ''], mounted: ['In use', 'warn', 'Mounted by something else, so Stratum leaves it alone.'],
@@ -1501,6 +1502,13 @@ async function viewDisks() {
   };
   $('#dk-refresh').onclick = async () => {
     try { await api('api/admin/action', {method: 'POST', body: {action: 'refresh'}}); toast('looking for disks…'); setTimeout(load, 5000); } catch (e) { fail(e); }
+  $('#dk-perms').onclick = async () => {
+    if (!confirm('Hand every file and folder in your shares to Stratum, so it can rename and delete them?\n\n' +
+                 'This fixes "no permission" errors for files copied in another way (terminal, another PC). ' +
+                 'Only folders inside /srv/stratum are changed; system files are never touched.')) return;
+    try { await api('api/admin/action', {method: 'POST', body: {action: 'fix-permissions'}});
+          toast('fixing permissions… usually done within a minute (details: Administration → action log)'); } catch (e) { fail(e); }
+  };
   };
   $('#dk-list').onclick = e => {
     const b = e.target.closest('[data-op]'); if (!b) return;

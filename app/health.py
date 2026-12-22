@@ -208,7 +208,8 @@ def collect(data_dir):
 # The web app asks for an action by creating a file in <data>/actions/. A systemd path unit
 # notices it and runs `stratum.py actions` as root, which does only these fixed jobs.
 
-ACTIONS = ("refresh", "update", "reboot", "fans-detect")
+ACTIONS = ("refresh", "update", "reboot", "fans-detect", "fix-permissions")
+SAFE_ROOT = "/srv/stratum"  # fix-permissions never touches anything outside this folder
 
 
 def request_action(data_dir, name):
@@ -280,6 +281,46 @@ def _run_storage(data_dir, path):
         pass
 
 
+def fix_permissions(data_dir, log, safe_root=None, owner="stratum"):
+    """Give the service user every file and folder in the shares, so it can rename and delete them.
+    Only shares inside SAFE_ROOT are touched; symlinks are not followed."""
+    safe_root = os.path.realpath(safe_root or SAFE_ROOT)
+    try:
+        with open(os.path.join(data_dir, "config.json")) as f:
+            shares = json.load(f).get("shares", [])
+        pw = pwd.getpwnam(owner)
+    except (OSError, ValueError, KeyError) as e:
+        log.append(f"Can't fix permissions: {e}")
+        return
+    uid, gid = pw.pw_uid, pw.pw_gid
+    for sh in shares:
+        real = os.path.realpath(sh.get("path", ""))
+        if not real or not (real == safe_root or real.startswith(safe_root + os.sep)):
+            log.append(f"Skipped '{sh.get('name')}' ({real}): only folders inside {safe_root} are changed")
+            continue
+        if not os.path.isdir(real):
+            log.append(f"Skipped '{sh.get('name')}': {real} isn't there (disk not attached?)")
+            continue
+        changed = failed = 0
+        for root, dirs, files_ in os.walk(real):
+            dirs[:] = [d for d in dirs if d != "lost+found"]
+            for path, is_dir in [(root, True)] + [(os.path.join(root, n), False) for n in files_] + \
+                                [(os.path.join(root, n), True) for n in dirs if os.path.islink(os.path.join(root, n))]:
+                try:
+                    st = os.lstat(path)
+                    if st.st_uid != uid or st.st_gid != gid:
+                        os.lchown(path, uid, gid)
+                        changed += 1
+                    if not os.path.islink(path):
+                        want = st.st_mode | (0o770 if is_dir else 0o660)
+                        if (st.st_mode & 0o7777) != (want & 0o7777):
+                            os.chmod(path, want & 0o7777)
+                except OSError:
+                    failed += 1
+        log.append(f"'{sh.get('name')}' ({real}): {changed} item(s) handed to Stratum" +
+                   (f", {failed} couldn't be changed (this disk's file system may not store owners)" if failed else ""))
+
+
 def run_actions(data_dir):
     d = os.path.join(data_dir, ACTIONS_DIR)
     for f in sorted(glob.glob(os.path.join(d, "storage-*.json"))):
@@ -302,6 +343,10 @@ def run_actions(data_dir):
             fans.detect(log)
         except Exception as e:
             log.append(f"Fan detection failed: {e}")
+    if "fix-permissions" in wanted:
+        log.append(f"[{stamp()}] Fixing permissions in the shares")
+        fix_permissions(data_dir, log)
+        log.append(f"[{stamp()}] Done")
     if "update" in wanted:
         log.append(f"[{stamp()}] Installing updates")
         if shutil.which("apt-get"):
