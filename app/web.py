@@ -66,6 +66,7 @@ class App:
         self.devices = devices
         self.now = now
         self.hls = hls
+        self.theme_changed = threading.Condition()  # wakes devices waiting for a new theme
 
 
 # (method, path) -> (handler name, access) ; access: "public", "user", "admin"
@@ -791,8 +792,17 @@ class Handler(BaseHTTPRequestHandler):
     THEMES = ("graphite", "datacenter", "tty", "noc", "synthwave", "blueprint", "frost", "bevel", "silver")
 
     def theme_get(self):
-        # only a theme name: safe to give to the login screen and the tablet before they sign in
-        self._json({"theme": self.app.store.config.data.get("theme") or "graphite"})
+        # Only a theme name: safe to give to the login screen and the tablet before they sign in.
+        # ?wait=<theme the device shows>: hold the request until the theme changes (at most 25 s),
+        # so every device switches the moment an admin picks a new one.
+        current = lambda: self.app.store.config.data.get("theme") or "graphite"
+        wait = (self.q.get("wait") or [""])[0]
+        if wait and wait == current():
+            deadline = time.time() + 25
+            with self.app.theme_changed:
+                while current() == wait and time.time() < deadline:
+                    self.app.theme_changed.wait(deadline - time.time())
+        self._json({"theme": current()})
 
     def theme_save(self):
         theme = self._body_json().get("theme")
@@ -801,7 +811,9 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.store.lock:
             self.app.store.config.data["theme"] = theme
             self.app.store.config.save()
-        self.theme_get()
+        with self.app.theme_changed:
+            self.app.theme_changed.notify_all()
+        self._json({"theme": theme})
 
     # ---------------------------------------------------- status light
 

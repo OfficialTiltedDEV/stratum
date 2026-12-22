@@ -1570,7 +1570,7 @@ function viewAccount() {
     $('#theme-device').checked = T.deviceOnly();
     $('#theme-note').textContent = T.deviceOnly()
       ? `This device shows ${name(cur)}; all other devices use ${name(T.server())}.`
-      : `All devices use ${name(T.server())}: computers, phones and the tablet switch within a minute.` +
+      : `All devices use ${name(T.server())}: computers, phones and the tablet switch at once.` +
         (ME.user.admin ? '' : ' Only an admin can change the shared theme; tick the box to pick one for this device.');
   };
   drawThemes();

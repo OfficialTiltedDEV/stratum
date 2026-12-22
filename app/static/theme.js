@@ -1,6 +1,6 @@
 'use strict';
-/* Themes. One theme is chosen for the whole server and every device follows it (checked every
-   minute, so a change shows up on the tablet and phones by itself). A device can instead keep its
+/* Themes. One theme is chosen for the whole server and every device follows it at once: each page
+   keeps one request waiting on the server, which answers the moment an admin picks a new theme. A device can instead keep its
    own theme ("only on this device"). The last known server theme is remembered, so pages draw in
    the right theme at once, without a flash. */
 (function () {
@@ -20,16 +20,23 @@
     listeners.forEach(f => { try { f(); } catch (e) {} });
   };
   apply();
-  const refresh = async () => {
-    try {
-      const r = await fetch('api/theme', {credentials: 'same-origin', cache: 'no-store'});
-      const t = (await r.json()).theme;
-      if (known(t) && t !== server) { server = t; ls.set(SERVER, t); apply(); }
-    } catch (e) {}
-  };
-  refresh();
-  setInterval(refresh, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  // Ask once, then keep one request waiting on the server: it answers the moment the theme changes.
+  const take = t => { if (known(t) && t !== server) { server = t; ls.set(SERVER, t); apply(); } };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  (async () => {
+    let first = true;
+    for (;;) {
+      try {
+        const r = await fetch('api/theme' + (first ? '' : '?wait=' + encodeURIComponent(server)),
+                              {credentials: 'same-origin', cache: 'no-store'});
+        if (!r.ok) throw new Error(r.status);
+        take((await r.json()).theme);
+        first = false;
+      } catch (e) {
+        await sleep(5000);  // server restarting or offline: try again shortly
+      }
+    }
+  })();
   window.StratumThemes = {
     list: LIST,
     get: () => local || server,          // what this device shows
