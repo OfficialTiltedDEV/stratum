@@ -18,6 +18,9 @@ from .store import JsonFile
 SCAN_EVERY = 300  # seconds
 
 
+VIRTUAL = ("docker", "br-", "veth", "virbr", "podman")  # apps on this server, not devices at home
+
+
 def _networks():
     """Local IPv4 networks (largest /24 around our own address), from `ip -o -4 addr`."""
     ip = shutil.which("ip") or "/usr/sbin/ip"
@@ -43,7 +46,7 @@ def _networks():
         if "inet" not in parts:
             continue
         iface, cidr = parts[1], parts[parts.index("inet") + 1]
-        if iface.startswith(("docker", "br-", "veth", "virbr", "tailscale", "lo")):
+        if iface.startswith(VIRTUAL + ("tailscale", "lo")):
             continue
         try:
             itf = ipaddress.ip_interface(cidr)
@@ -69,6 +72,20 @@ def _poke(net, own):
     s.close()
 
 
+def _virtual_networks():
+    ip = shutil.which("ip") or "/usr/sbin/ip"
+    nets = []
+    try:
+        out = subprocess.run([ip, "-o", "-4", "addr"], capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            p = line.split()
+            if "inet" in p and p[1].startswith(VIRTUAL):
+                nets.append(ipaddress.ip_interface(p[p.index("inet") + 1]).network)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return nets
+
+
 def _arp():
     out = {}
     try:
@@ -76,7 +93,7 @@ def _arp():
             next(f)
             for line in f:
                 p = line.split()
-                if len(p) >= 6 and p[2] != "0x0" and p[3] != "00:00:00:00:00:00":
+                if len(p) >= 6 and not p[5].startswith(VIRTUAL) and p[2] != "0x0" and p[3] != "00:00:00:00:00:00":
                     out[p[3].lower()] = {"ip": p[0], "iface": p[5]}
     except OSError:
         pass
@@ -119,6 +136,9 @@ class Devices:
             self.file.reload()
             d = self.file.data
             devs = d.setdefault("devices", {})
+            virtual = _virtual_networks()  # versions before 2.20.2 listed apps from the app store as devices
+            for mac in [m for m, v in devs.items() if m not in seen and any(ipaddress.ip_address(v["ip"]) in n for n in virtual)]:
+                del devs[mac]
             for mac, info in seen.items():
                 dev = devs.get(mac)
                 if not dev:

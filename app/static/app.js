@@ -111,6 +111,29 @@ function reportPlaying(item) {
 }
 function reportStopped() { api('api/media/stopped', {method: 'POST', body: {client: CLIENT}}).catch(() => {}); }
 
+// Tables turn into cards on phones: give every cell its column name and its kind (see app.css).
+function cardTables() {
+  document.querySelectorAll('table.tbl:not([data-cards])').forEach(t => {
+    t.dataset.cards = '1';
+    const heads = [...t.querySelectorAll('th')].map(h => h.textContent.trim());
+    t.querySelectorAll('tr').forEach(r => {
+      if (r.querySelector('th')) { r.classList.add('tr-head'); return; }
+      let title = false;
+      [...r.children].forEach((c, i) => {
+        const text = c.textContent.trim(), field = c.querySelector('input:not([type=checkbox]),select,.curve');
+        if (c.colSpan > 1) c.classList.add('td-title');
+        else if (field) { c.classList.add('td-field'); title = true; }
+        else if (c.querySelector('.led') && !text) c.classList.add('td-led');
+        else if (c.querySelector('button') && !heads[i]) c.classList.add('td-acts');
+        else if (!title && text) { c.classList.add('td-title'); title = true; }
+        else if (!text && !c.children.length) c.classList.add('td-none');
+        if (heads[i] && !c.classList.contains('td-title')) c.dataset.l = heads[i];
+      });
+    });
+  });
+}
+new MutationObserver(cardTables).observe(document.documentElement, {childList: true, subtree: true});
+
 // --------------------------------------------------------------------- state
 let ME = null, STATS = null, HEALTH = null, cleanup = null, statTimer = null, clockTimer = null, healthTimer = null;
 const healthListeners = new Set();
@@ -233,6 +256,8 @@ function navigate() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
+  const bar = $('nav.side'), cur = $('nav.side a.on');  // phones: keep the open page's tab in sight
+  if (bar && cur && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = cur.offsetLeft - (bar.clientWidth - cur.offsetWidth) / 2;
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
     photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans,
     apps: viewApps, security: viewSecurity, cleaner: viewCleaner};
@@ -1333,6 +1358,7 @@ async function viewAdmin() {
     if (!$('#a-tvs')) return;
     let tvs = [];
     try { tvs = (await api('api/tvs')).tvs; } catch (e) {}
+    if (!$('#a-tvs')) return;  // the page was left while waiting
     $('#a-tvs').innerHTML = `<div style="padding:12px 14px;border-bottom:1px solid var(--line)" class="sub">
         Put Raspberry Pi OS Lite (64-bit) on a Raspberry Pi, connect it to the TV with HDMI, then press <b>Add TV</b> and run the command it shows on the Pi.
         <button id="tv-add" style="margin-left:10px">${icon('plus')} Add TV</button></div>` +
@@ -1579,7 +1605,7 @@ async function viewDisks() {
     if (wasBusy && !busy && st) toast(st.state === 'done' ? 'disk operation finished' : 'disk operation failed', st.state !== 'done');
     wasBusy = busy;
   };
-  const load = async () => { try { data = await api('api/admin/storage'); draw(); } catch (e) { fail(e); } };
+  const load = async () => { try { data = await api('api/admin/storage'); if ($('#dk-list')) draw(); } catch (e) { fail(e); } };
   const send = async body => {
     try { await api('api/admin/storage', {method: 'POST', body}); toast('started'); wasBusy = true; setTimeout(load, 1500); return true; }
     catch (e) { fail(e); return false; }
