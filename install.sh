@@ -9,6 +9,43 @@ command -v systemctl >/dev/null || { echo "systemd not found. Run 'python3 strat
 SRC=$(cd "$(dirname "$0")" && pwd)
 STORAGE=${STRATUM_STORAGE:-/srv/stratum}
 
+# ---- banner: big on a wide terminal, compact on a phone
+ver_of() { sed -n 's/^VERSION = "\(.*\)"/\1/p' "$1" 2>/dev/null; }
+NEW_VER=$(ver_of "$SRC/app/__init__.py")
+OLD_VER=$(ver_of /opt/stratum/app/__init__.py)
+COLS=$( { stty size </dev/tty; } 2>/dev/null | cut -d' ' -f2)
+[ -n "$COLS" ] || COLS=${COLUMNS:-80}
+if [ -t 1 ]; then B=$(printf '\033[1;38;5;75m'); D=$(printf '\033[38;5;245m'); G=$(printf '\033[1;38;5;78m'); R=$(printf '\033[0m'); else B=""; D=""; G=""; R=""; fi
+banner() {
+  echo
+  if [ "$COLS" -ge 72 ]; then
+    printf '%s\n' "$B" \
+'   ███████╗████████╗██████╗  █████╗ ████████╗██╗   ██╗███╗   ███╗' \
+'   ██╔════╝╚══██╔══╝██╔══██╗██╔══██╗╚══██╔══╝██║   ██║████╗ ████║' \
+'   ███████╗   ██║   ██████╔╝███████║   ██║   ██║   ██║██╔████╔██║' \
+'   ╚════██║   ██║   ██╔══██╗██╔══██║   ██║   ██║   ██║██║╚██╔╝██║' \
+'   ███████║   ██║   ██║  ██║██║  ██║   ██║   ╚██████╔╝██║ ╚═╝ ██║' \
+'   ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝    ╚═════╝ ╚═╝     ╚═╝' "$R"
+    printf '%s\n' "${D}   ─────────────── home server · NAS · media streaming ───────────────${R}"
+  else
+    printf '%s\n' "$B" \
+'  ▄▀▀ ▀█▀ █▀▄ ▄▀▄ ▀█▀ █ █ █▄ ▄█' \
+'  ▀▀█  █  █▀▄ █▀█  █  █ █ █ ▀ █' \
+'  ▀▀   ▀  ▀ ▀ ▀ ▀  ▀   ▀▀  ▀   ▀' "$R"
+    printf '%s\n' "${D}  home server · NAS · media${R}"
+  fi
+  echo
+}
+banner
+if [ -n "$OLD_VER" ] && [ "$OLD_VER" != "$NEW_VER" ]; then
+  echo "   Updating Stratum: v$OLD_VER  →  ${B}v$NEW_VER${R}"
+elif [ -n "$OLD_VER" ]; then
+  echo "   Reinstalling Stratum ${B}v$NEW_VER${R} (already the newest version)"
+else
+  echo "   Installing Stratum ${B}v$NEW_VER${R}"
+fi
+echo
+
 APT_UPDATED=""
 pkg_install() {
   if command -v apt-get >/dev/null; then
@@ -174,6 +211,8 @@ fi
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 PORT=$(grep -E '^STRATUM_PORT=' /etc/stratum.env | cut -d= -f2)
+echo
+echo "${G}✓ Stratum v$NEW_VER is up and running${R}"
 echo
 echo "Stratum is running:  http://${IP:-this-server}:${PORT:-8088}"
 echo "Storage:              $STORAGE  (Files and Media shares)"
