@@ -285,8 +285,8 @@ A Raspberry Pi (a Pi 5 with 2 GB is plenty) connected to a TV with HDMI becomes 
 Set up: install **Raspberry Pi OS Lite (64-bit)** on the Pi (Raspberry Pi Imager; turn on SSH and Wi-Fi or use
 a cable). In Stratum: **Administration → TV players → Add TV**; it shows a one-line command with a setup
 code. Run it on the Pi; the TV shows your films when it's done. Update the Pi later with
-`sudo sh /opt/stratum-tv-setup.sh update`. Remove it from the Pi with
-`sudo sh /opt/stratum-tv-setup.sh remove`, and from Stratum with the bin icon in TV players.
+`sudo stratum update`. Remove it from the Pi with
+`sudo stratum remove`, and from Stratum with the bin icon in TV players.
 
 How it stays safe: the setup code works once, for 15 minutes (and guessing is blocked); the Pi gets its own
 token that can only read the overview, receive "play" commands and report what it plays. Each film is

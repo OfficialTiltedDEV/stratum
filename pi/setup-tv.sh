@@ -6,8 +6,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh
 # It asks for your server's address and a setup code (Stratum -> Administration -> TV players -> Add TV).
 #   sudo sh setup-tv.sh remove      takes it away again
-#   sudo sh /opt/stratum-tv-setup.sh remote   checks the TV remote
-#   sudo sh /opt/stratum-tv-setup.sh update   gets the newest Stratum TV program
+#   sudo stratum remote   checks the TV remote
+#   sudo stratum update   gets the newest Stratum TV program
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh setup-tv.sh"; exit 1; }
 RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main}
@@ -34,6 +34,38 @@ PY
     > /etc/systemd/system/stratum-tv.service.d/pointer.conf
 }
 
+# "sudo stratum update" on the Pi too (left alone if this machine is a Stratum server)
+BIN=/usr/local/bin/stratum
+add_command() {
+  if [ -e "$BIN" ] && ! grep -q "Stratum TV command" "$BIN"; then return 0; fi
+  cat > "$BIN.new" <<'CMD'
+#!/bin/sh
+# Stratum TV command (this Raspberry Pi is a TV player)
+RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main}
+case "$1" in
+  update|remote|remove|logs) ;;
+  *) echo "Stratum TV on this Raspberry Pi:"
+     echo "  sudo stratum update   get the newest version"
+     echo "  sudo stratum remote   test the TV remote"
+     echo "  sudo stratum logs     show what it is doing (Ctrl+C to stop)"
+     echo "  sudo stratum remove   uninstall Stratum TV"
+     exit 0 ;;
+esac
+[ "$(id -u)" -eq 0 ] || { echo "Run with sudo:  sudo stratum $1"; exit 1; }
+[ "$1" = "logs" ] && exec journalctl -u stratum-tv -n 40 -f
+T=$(mktemp) || exit 1
+trap 'rm -f "$T"' EXIT
+if [ "$1" = "update" ]; then  # always run the newest installer
+  curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/setup-tv.sh" -o "$T" ||
+    { echo "Couldn't download the update. Is the Pi online?"; exit 1; }
+else
+  cp /opt/stratum-tv-setup.sh "$T" || exit 1
+fi
+sh "$T" "$1"
+CMD
+  chmod 755 "$BIN.new" && mv "$BIN.new" "$BIN"
+}
+
 if [ "$1" = "update" ]; then
   echo "1/3 Downloading the newest Stratum TV"
   curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py.new" ||
@@ -45,11 +77,12 @@ if [ "$1" = "update" ]; then
   mkdir -p /etc/systemd/system/stratum-tv.service.d
   printf '[Service]\nTimeoutStopSec=8\n' > /etc/systemd/system/stratum-tv.service.d/stop.conf
   hide_pointer
+  add_command
   systemctl daemon-reload
   systemctl kill -s KILL stratum-tv.service 2>/dev/null || true
   systemctl restart --no-block stratum-tv.service
   sleep 6
-  if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV updated and running."
+  if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DIR/stratum-tv.py") is running. Next time: sudo stratum update"
   else echo "3/3 Updated, but it hasn't started yet. Look at: sudo journalctl -u stratum-tv -n 50"; fi
   exit 0
 fi
@@ -70,6 +103,7 @@ if [ "$1" = "remove" ]; then
   rm -rf /etc/systemd/system/stratum-tv.service.d
   rm -f /etc/systemd/system/stratum-tv.service /etc/stratum-tv.json
   rm -rf "$DIR"
+  grep -q "Stratum TV command" "$BIN" 2>/dev/null && rm -f "$BIN"
   systemctl daemon-reload
   systemctl set-default multi-user.target >/dev/null 2>&1 || true
   echo "Stratum TV removed. (The $USER_TV user is kept; remove it with: sudo userdel -r $USER_TV)"
@@ -145,6 +179,7 @@ RestartSec=3
 WantedBy=graphical.target
 EOF
 hide_pointer
+add_command
 systemctl daemon-reload
 systemctl set-default graphical.target >/dev/null
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
@@ -154,4 +189,4 @@ echo
 echo "Stratum TV is running: the TV should show your Stratum overview in a few seconds."
 echo "Play a film: open it in Stratum on your phone and press 'Play on TV'."
 curl -fsSL "$RAW/pi/setup-tv.sh" -o /opt/stratum-tv-setup.sh 2>/dev/null || cp "$0" /opt/stratum-tv-setup.sh 2>/dev/null || true
-echo "Logs: sudo journalctl -u stratum-tv -f      Remove: sudo sh /opt/stratum-tv-setup.sh remove"
+echo "Logs: sudo journalctl -u stratum-tv -f      Update: sudo stratum update      Remove: sudo stratum remove"
