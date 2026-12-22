@@ -1,5 +1,7 @@
 [Unit]
 Description=Stratum: run actions requested by an admin
+# several quick clicks must not make systemd give up on this helper
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

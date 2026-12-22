@@ -183,14 +183,15 @@ class Store:
     def _key(token):
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def create_session(self, name):
+    def create_session(self, name, ip="", device=""):
         token = secrets.token_urlsafe(32)
+        now = int(time.time())
         with self.lock:
-            self.sessions[self._key(token)] = {"user": name,
+            self.sessions[self._key(token)] = {"user": name, "ip": ip, "device": device, "created": now, "seen": now,
                                                "expires": time.time() + SESSION_DAYS * 86400}
         return token
 
-    def session_user(self, token):
+    def session_user(self, token, ip=None):
         if not token:
             return None
         with self.lock:
@@ -200,7 +201,25 @@ class Store:
             if s["expires"] < time.time():
                 del self.sessions[self._key(token)]
                 return None
+            if ip:
+                s["ip"], s["seen"] = ip, int(time.time())
             return self.get_user(s["user"])
+
+    def list_sessions(self, current=None):
+        me = self._key(current or "")
+        with self.lock:
+            now = time.time()
+            return sorted(({"id": k[:16], "me": k == me, **{f: s.get(f) for f in ("user", "ip", "device", "created", "seen")}}
+                           for k, s in self.sessions.items() if s["expires"] > now), key=lambda s: (not s["me"], -s["seen"]))
+
+    def end_sessions(self, ids=None, keep_token=None):
+        """Sign out the given session ids, or every session except keep_token."""
+        keep = self._key(keep_token or "")
+        with self.lock:
+            gone = [k for k in self.sessions if k != keep and (ids is None or k[:16] in ids)]
+            for k in gone:
+                del self.sessions[k]
+        return len(gone)
 
     def end_session(self, token):
         with self.lock:

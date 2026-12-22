@@ -65,6 +65,8 @@ def main():
     d = sub.add_parser("deluser", help="delete an account")
     d.add_argument("name")
     sub.add_parser("users", help="list accounts")
+    u = sub.add_parser("unblock", help="let a blocked address in again (all of them without an address)")
+    u.add_argument("ip", nargs="?")
     sub.add_parser("collect", help="(root) refresh disk health and update status")
     sub.add_parser("actions", help="(root) run actions requested from the web page")
     sub.add_parser("watch", help="(root) notice playback through the network drive and TV media server")
@@ -109,6 +111,14 @@ def main():
             store.delete_user(args.name)
             print(f"Deleted '{args.name}'.")
             return
+        if args.cmd == "unblock":
+            from app.security import Security
+            sec = Security(store)
+            ips = [args.ip] if args.ip else [b["ip"] for b in sec.blocks()]
+            done = [ip for ip in ips if sec.unblock(ip, "terminal")]
+            health.request_action(store.dir, "firewall")
+            print("Unblocked: " + ", ".join(done) if done else "Nothing was blocked.")
+            return
         if args.cmd == "users":
             for u in store.list_users():
                 flags = [f for f, on in (("admin", u["admin"]), ("read-only", u["readonly"])) if on]
@@ -149,6 +159,7 @@ def main():
     meta = Meta(store, library, paused=now.is_movie_night)
     threading.Thread(target=meta.run, daemon=True).start()
     app = web.App(store, sampler, library, alerts, energy, devices, now, hls)
+    alerts.security = app.security
     from app import players
     app.players = players.Players(store)
     from app import lights

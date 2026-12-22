@@ -29,6 +29,7 @@ class Alerts:
         self.now = now
         self.lock = threading.Lock()
         self.file = JsonFile(os.path.join(store.dir, "alerts.json"), lambda: {"active": {}, "history": []})
+        self.security = None  # set by serve(): addresses blocked for guessing passwords
         self.hot_since = None
         self.gpu_hot = {}
         self.fan_seen = {}   # fan id -> last time it was spinning
@@ -140,6 +141,13 @@ class Alerts:
                                   f"The {g['name']} has been at {t:.0f}°C for over 2 minutes. Check its fan and the airflow.")
             else:
                 self.gpu_hot.pop(g["name"], None)
+
+        if self.security:
+            for b in self.security.blocks():
+                if b["by"] == "Stratum":
+                    found["blocked:" + b["ip"]] = ("warn", f"Address blocked: {b['ip']}", f"{b['reason']}. It is blocked until "
+                                                   f"{time.strftime('%H:%M', time.localtime(b['until']))}. If that was someone at "
+                                                   "home, unblock them under Security.")
 
         if self.devices and self.devices.enabled():
             for v in self.devices.unknown():

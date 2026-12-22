@@ -193,13 +193,22 @@ def updates():
     return info
 
 
+def _security(data_dir):
+    from . import security
+    try:
+        return security.collect(data_dir)
+    except Exception as e:  # never let this stop the disk health check
+        return {"error": str(e)}
+
+
 def collect(data_dir):
     from . import storage
     try:
         disks = storage.inventory()
     except Exception as e:
         disks = {"error": str(e)}
-    data = {"collected_at": int(time.time()), "smart": smart_disks(), "updates": updates(), "storage": disks}
+    data = {"collected_at": int(time.time()), "smart": smart_disks(), "updates": updates(), "storage": disks,
+            "security": _security(data_dir)}
     _write_for_service(data_dir, HEALTH_FILE, json.dumps(data, indent=1))
     return data
 
@@ -208,7 +217,7 @@ def collect(data_dir):
 # The web app asks for an action by creating a file in <data>/actions/. A systemd path unit
 # notices it and runs `stratum.py actions` as root, which does only these fixed jobs.
 
-ACTIONS = ("refresh", "update", "reboot", "fans-detect", "fix-permissions")
+ACTIONS = ("refresh", "update", "reboot", "fans-detect", "fix-permissions", "firewall", "clean-system")
 SAFE_ROOT = "/srv/stratum"  # fix-permissions never touches anything outside this folder
 
 
@@ -235,6 +244,52 @@ def request_storage(data_dir, req):
     os.replace(tmp, os.path.join(d, f"storage-{req['id']}.json"))
     _status(data_dir, {"id": req["id"], "op": req.get("op"), "state": "queued", "log": [], "time": int(time.time())})
     return req["id"]
+
+
+def request_app(data_dir, op, app, **extra):
+    """Queue an app store job for the root helper (it only knows the apps in apps.CATALOG)."""
+    d = os.path.join(data_dir, ACTIONS_DIR)
+    os.makedirs(d, exist_ok=True)
+    req = dict(extra, op=op, app=app, id=f"{time.time():.3f}", requested=int(time.time()))
+    tmp = os.path.join(d, f".apps-{req['id']}.tmp")
+    with open(tmp, "w") as f:
+        json.dump(req, f)
+    # one status file at most: asking twice doesn't help
+    os.replace(tmp, os.path.join(d, "apps-status.json" if op == "status" else f"apps-{req['id']}.json"))
+    return req["id"]
+
+
+def app_jobs(data_dir):
+    """Waiting app store jobs: [{"id", "op", "app"}]."""
+    out = []
+    for p in sorted(glob.glob(os.path.join(data_dir, ACTIONS_DIR, "apps-[0-9]*.json"))):
+        try:
+            with open(p) as f:
+                r = json.load(f)
+            out.append({k: r.get(k) for k in ("id", "op", "app")})
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def _run_apps(data_dir):
+    from . import apps
+    ran = False
+    while True:
+        found = sorted(glob.glob(os.path.join(data_dir, ACTIONS_DIR, "apps-*.json")))
+        if not found:
+            return ran
+        ran = True
+        try:
+            with open(found[0]) as f:
+                req = json.load(f)
+        except (OSError, ValueError):
+            req = None
+        os.unlink(found[0])
+        if isinstance(req, dict):
+            job = apps.run(req, data_dir, lambda text: _write_for_service(data_dir, apps.STATUS, text))
+            if job:
+                print(f"apps: {job['op']} {job['app']}: {job['state']}: {' | '.join(job['log'])}", flush=True)
 
 
 def _status(data_dir, st):
@@ -321,17 +376,44 @@ def fix_permissions(data_dir, log, safe_root=None, owner="stratum"):
                    (f", {failed} couldn't be changed (this disk's file system may not store owners)" if failed else ""))
 
 
+def clean_system(log, stamp):
+    """Free space on the system disk: only things that Linux can fetch or make again."""
+    log.append(f"[{stamp()}] Cleaning up the system disk")
+    before = shutil.disk_usage("/").free
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    for what, cmd in (("Downloaded update files", ["apt-get", "clean"]),
+                      ("Old system logs (200 MB kept)", ["journalctl", "--vacuum-size=200M"]),
+                      ("Unused leftovers from app updates", ["docker", "image", "prune", "-f"])):
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
+            log.append(f"{what}: {'done' if r.returncode == 0 else 'failed: ' + r.stderr.strip()[-200:]}")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.append(f"{what}: failed: {e}")
+    log.append(f"[{stamp()}] Freed {max(0, shutil.disk_usage('/').free - before) / 1e6:.0f} MB")
+
+
 def run_actions(data_dir):
     d = os.path.join(data_dir, ACTIONS_DIR)
+    did_storage = False
     for f in sorted(glob.glob(os.path.join(d, "storage-*.json"))):
         _run_storage(data_dir, f)
+        did_storage = True
+    did_apps = _run_apps(data_dir)
     wanted = []
     for name in ACTIONS:
         p = os.path.join(d, name)
         if os.path.exists(p):
             os.unlink(p)
             wanted.append(name)
+    if wanted == ["firewall"] and not did_storage:
+        from . import security
+        security.firewall(data_dir)  # at once; the slower disk checks aren't needed for this
+        return
     if not wanted:
+        if did_apps and not did_storage:
+            return
         collect(data_dir)  # refresh the disk list after any disk operation
         return
     log = []
@@ -347,6 +429,8 @@ def run_actions(data_dir):
         log.append(f"[{stamp()}] Fixing permissions in the shares")
         fix_permissions(data_dir, log)
         log.append(f"[{stamp()}] Done")
+    if "clean-system" in wanted:
+        clean_system(log, stamp)
     if "update" in wanted:
         log.append(f"[{stamp()}] Installing updates")
         if shutil.which("apt-get"):

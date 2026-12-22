@@ -15,7 +15,8 @@ import zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, fans, files, health, media, players, stats, terminal
+from . import VERSION, apps, fans, files, health, media, players, security, stats, terminal
+from .cleaner import Cleaner
 from .hls import HlsBusy
 from .nowplaying import device_name
 from .files import PathError
@@ -23,7 +24,8 @@ from .meta import parse_name
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-STATIC = {"app.js": "application/javascript; charset=utf-8",
+STATIC = {"pages.js": "application/javascript; charset=utf-8",
+          "app.js": "application/javascript; charset=utf-8",
           "panel.js": "application/javascript; charset=utf-8",
           "panel.css": "text/css; charset=utf-8",
           "term.js": "application/javascript; charset=utf-8",
@@ -70,6 +72,9 @@ class App:
         self.devices = devices
         self.now = now
         self.hls = hls
+        self.security = security.Security(store)
+        self.security.on_change = lambda: health.request_action(store.dir, "firewall")
+        self.cleaner = Cleaner(store, library)
         self.theme_changed = threading.Condition()  # wakes devices waiting for a new theme
 
 
@@ -151,6 +156,13 @@ ROUTES = {
     ("POST", "/api/admin/lights/test"): ("lights_test", "admin"),
     ("GET", "/api/admin/storage"): ("storage_get", "admin"),
     ("POST", "/api/admin/storage"): ("storage_request", "admin"),
+    ("GET", "/api/admin/apps"): ("apps_get", "admin"),
+    ("POST", "/api/admin/apps"): ("apps_request", "admin"),
+    ("GET", "/api/admin/security"): ("security_get", "admin"),
+    ("POST", "/api/admin/security"): ("security_change", "admin"),
+    ("GET", "/api/admin/cleaner"): ("cleaner_get", "admin"),
+    ("POST", "/api/admin/cleaner/scan"): ("cleaner_scan", "admin"),
+    ("POST", "/api/admin/cleaner/delete"): ("cleaner_delete", "admin"),
     ("GET", "/api/panel"): ("panel_stats", "public"),
     ("POST", "/api/panel/pair"): ("panel_pair", "public"),
     ("GET", "/api/panel/pair-status"): ("panel_pair_status", "public"),
@@ -193,8 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             self.q = urllib.parse.parse_qs(url.query)
             path = url.path
             store = self.app.store
+            ip = self._ip()
+            if self.app.security.blocked(ip):
+                self.app.security.refresh()  # it may have been unblocked from the terminal
+                if self.app.security.blocked(ip):
+                    raise HttpError(403, "This address is blocked on this server.")
             store.refresh()
-            self.user = store.session_user(self._cookie())
+            self.user = store.session_user(self._cookie(), ip)
             if method in ("GET", "HEAD") and path in ("/", "/index.html"):
                 return self._send_static("index.html", "text/html; charset=utf-8")
             if method in ("GET", "HEAD") and path in ("/tv", "/tv/"):
@@ -248,6 +265,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": msg}, code)
         except OSError:
             self.close_connection = True
+
+    def _ip(self):
+        """The visitor's address. Remote access (tailscale serve) runs on this server and passes the real one on."""
+        ip = security.valid_ip(self.client_address[0]) or self.client_address[0]
+        if ip in ("127.0.0.1", "::1"):
+            real = security.valid_ip(self.headers.get("X-Forwarded-For", "").split(",")[-1])
+            return real or ip
+        return ip
+
+    def _device(self):
+        return device_name(self.headers.get("User-Agent", ""))[:60]
 
     def _cookie(self):
         c = cookies.SimpleCookie()
@@ -392,14 +420,20 @@ class Handler(BaseHTTPRequestHandler):
     def login(self):
         store = self.app.store
         body = self._body_json()
-        ip = self.client_address[0]
+        ip, sec = self._ip(), self.app.security
         if not store.login_allowed(ip):
             raise HttpError(429, "Too many failed sign-ins. Wait 5 minutes and try again.")
         name = str(body.get("username", "")).strip()
         if not store.verify(name, str(body.get("password", ""))):
             store.login_failed(ip)
+            # what was typed is only kept when it is a real account: people type passwords there by mistake
+            known = name if store.get_user(name) else "(unknown name)"
+            trusted = any(x["ip"] == ip for x in store.list_sessions())
+            if sec.failed(ip, known, self._device(), trusted):
+                print(f"security: blocked {ip} after too many wrong passwords", flush=True)
             raise HttpError(401, "Wrong username or password")
-        token = store.create_session(name)
+        token = store.create_session(name, ip, self._device())
+        sec.event("login", ip, name, self._device())
         cookie = (f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
                   f"Max-Age={30 * 86400}")
         if self.headers.get("X-Forwarded-Proto") == "https":
@@ -419,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "Your current password is wrong")
         store.update_user(self.user["name"], password=str(body.get("new", "")))
         # changing the password signs out every browser; sign this one back in
-        token = store.create_session(self.user["name"])
+        token = store.create_session(self.user["name"], self._ip(), self._device())
         self._json({"ok": True}, extra={"Set-Cookie": f"{COOKIE}={token}; Path=/; HttpOnly; "
                                                       f"SameSite=Strict; Max-Age={30 * 86400}"})
 
@@ -790,6 +824,160 @@ class Handler(BaseHTTPRequestHandler):
         health.request_action(self.app.store.dir, action)
         print(f"action: admin '{self.user['name']}' requested '{action}'", flush=True)
         self._json({"ok": True, "queued": action})
+
+    # ---------------------------------------------------- app store
+
+    def apps_get(self):
+        data = apps.load(self.app.store.dir)
+        have = data.get("apps") or {}
+        passwords = data.get("passwords") or {}
+        out = []
+        for a in apps.public_catalog():
+            st = have.get(a["id"])
+            if st:
+                a.update(st, answers=apps.ready(a["id"], st),
+                         password=passwords.get(a["id"]) if a["login"] else None)
+            out.append(a)
+        self._json({"apps": out, "docker": data.get("docker"), "job": data.get("job"), "time": data.get("time"),
+                    "waiting": health.app_jobs(self.app.store.dir)})
+
+    def apps_request(self):
+        b = self._body_json()
+        op, app = b.get("op"), b.get("app")
+        if op == "status":
+            health.request_app(self.app.store.dir, "status", None)
+            return self._json({"ok": True})
+        if op not in apps.OPS or app not in apps.CATALOG:
+            raise HttpError(400, "Unknown app or action")
+        if op == "install" and apps.CATALOG[app].get("agree") and b.get("agree") is not True:
+            raise HttpError(400, "You need to accept the terms first")
+        if any(j["app"] == app for j in health.app_jobs(self.app.store.dir)):
+            raise HttpError(409, "Something is already waiting for that app")
+        extra = {"data": b.get("data") is True} if op == "remove" else {}
+        jid = health.request_app(self.app.store.dir, op, app, by=self.user["name"], **extra)
+        print(f"apps: admin '{self.user['name']}' requested '{op} {app}'", flush=True)
+        self._json({"ok": True, "id": jid})
+
+    # ---------------------------------------------------- security
+
+    def security_get(self):
+        sec, store = self.app.security, self.app.store
+        sec.refresh()
+        h = health.load(store.dir) or {}
+        root, up = h.get("security") or {}, h.get("updates") or {}
+        with sec.lock:
+            events = [dict(e) for e in sec.file.data["events"][-60:]][::-1]
+        ports = root.get("ports")
+        used = {}
+        for app in (apps.load(store.dir).get("apps") or {}):
+            for host, _, _p in apps.CATALOG.get(app, {}).get("ports", []):
+                used[host] = apps.CATALOG[app]["name"]
+        mine = self.server.server_address[1]
+        for p in ports or []:
+            p["name"] = ("Stratum" if p["port"] == mine else used.get(p["port"]) or security.PORT_NAMES.get(p["port"]) or
+                         ("Tailscale" if "tailscale" in p["program"] else ""))
+        self._json({"sessions": store.list_sessions(self._cookie()), "events": events, "blocks": sec.blocks(),
+                    "ports": ports, "ssh": root.get("ssh"), "firewall_error": root.get("firewall_error"),
+                    "checked": h.get("collected_at"), "my_ip": self._ip(), "checks": self._security_checks(root, up, events)})
+
+    def _security_checks(self, root, up, events):
+        out = []
+
+        def add(state, title, text):
+            out.append({"state": state, "title": title, "text": text})
+        if up.get("supported"):
+            add(*(("ok", "Automatic security updates are on", "Linux installs them by itself every day.") if up.get("auto") else
+                  ("warn", "Automatic security updates are off", "Run <code>sudo stratum update</code> once to turn them on.")))
+            if up.get("security"):
+                add("warn", f"{up['security']} security update{'s' if up['security'] != 1 else ''} waiting",
+                    "Install them under Administration.")
+            if up.get("reboot_required"):
+                add("warn", "A restart is needed", "Some updates only start working after the server restarts.")
+        sshd, ssh = root.get("sshd") or {}, root.get("ssh") or {}
+        if sshd.get("root"):
+            add(*(("warn", "The root account can sign in over SSH with a password", "Attackers always try the name root. "
+                   "Turn it off in <code>/etc/ssh/sshd_config</code> with <code>PermitRootLogin no</code>.") if sshd["root"] == "yes" else
+                  ("ok", "Nobody can sign in as root with a password over SSH", "Attackers always try that name first.")))
+        n = sum(f["count"] for f in ssh.get("failed", []))
+        outside = [f for f in ssh.get("failed", []) if not security.is_home(f["ip"])]
+        if outside:
+            add("warn", "Strangers are trying to sign in over SSH", f"{sum(f['count'] for f in outside)} attempts from "
+                f"{len(outside)} addresses on the internet in 7 days. Close port 22 in your router and use Tailscale instead.")
+        elif root.get("ssh") is not None:
+            add("ok", "No strangers knocking on SSH", f"{n} failed sign-in{'s' if n != 1 else ''} in 7 days, all from your own network." if n
+                else "No failed sign-ins in the last 7 days.")
+        far = {e["ip"] for e in events if e["kind"] == "login" and security.valid_ip(e["ip"]) and not security.is_home(e["ip"])
+               and time.time() - e["time"] < 30 * 86400}
+        if far:
+            add("warn", "Someone signed in to Stratum from the internet", "From " + ", ".join(sorted(far)[:3]) +
+                ". If that wasn't you, change your password. Don't open Stratum's port in your router; use Tailscale.")
+        admins = [u["name"] for u in self.app.store.list_users() if u["admin"]]
+        add(*(("ok", "One admin account", "Fewer admins means fewer passwords that can be guessed.") if len(admins) == 1 else
+              ("info", f"{len(admins)} admin accounts", ", ".join(admins) + ". Make sure each of them really needs it.")))
+        if root.get("firewall_error"):
+            add("warn", "Blocks only work inside Stratum", "The firewall couldn't be updated: " + root["firewall_error"] + ".")
+        return out
+
+    def security_change(self):
+        b = self._body_json()
+        sec, store, op, me = self.app.security, self.app.store, b.get("op"), self.user["name"]
+        if op == "sign-out":
+            return self._json({"ended": store.end_sessions({str(b.get("id"))}, self._cookie())})
+        if op == "sign-out-others":
+            return self._json({"ended": store.end_sessions(None, self._cookie())})
+        ip = security.valid_ip(b.get("ip"))
+        if not ip:
+            raise HttpError(400, "That isn't an address like 192.168.1.20")
+        if op == "unblock":
+            sec.unblock(ip, me)
+        elif op == "block":
+            why = "That is the device you're using now" if ip == self._ip() else security.protected(ip, stats_ips())
+            if why:
+                raise HttpError(400, why)
+            hours = b.get("hours")
+            if hours not in (0, 24, 168):
+                raise HttpError(400, "Choose how long")
+            sec.block(ip, hours, "Blocked by hand", me)
+        else:
+            raise HttpError(400, "Unknown action")
+        self._json({"ok": True})
+
+    # ---------------------------------------------------- disk cleaner
+
+    def cleaner_get(self):
+        data = self.app.cleaner.status()
+        disks, seen = [], set()
+        for s in self.app.store.all_shares():
+            try:
+                dev, u = os.stat(s["path"]).st_dev, shutil.disk_usage(s["path"])
+            except OSError:
+                continue
+            if dev in seen:
+                next(d for d in disks if d["dev"] == dev)["shares"].append(s["name"])
+                continue
+            seen.add(dev)
+            disks.append({"dev": dev, "shares": [s["name"]], "total": u.total, "free": u.free, "used": u.used})
+        try:
+            u = shutil.disk_usage("/")
+            if os.stat("/").st_dev not in seen:
+                disks.append({"dev": 0, "shares": [], "total": u.total, "free": u.free, "used": u.used})
+        except OSError:
+            pass
+        self._json(dict(data, disks=disks))
+
+    def cleaner_scan(self):
+        self._body_json()
+        self.app.cleaner.start_scan()
+        self._json({"ok": True})
+
+    def cleaner_delete(self):
+        b = self._body_json()
+        items = b.get("items")
+        if not isinstance(items, list) or not items or len(items) > 1000 or not all(isinstance(i, dict) for i in items):
+            raise HttpError(400, "Nothing selected")
+        self.app.cleaner.start_delete(items, lambda name: self._share(name, write=True))
+        print(f"cleaner: admin '{self.user['name']}' deletes {len(items)} files", flush=True)
+        self._json({"ok": True})
 
     # ---------------------------------------------------- fans
 
@@ -1562,6 +1750,11 @@ def external_playing(app):
                     "device": (device + " · " if device else "") + ("VLC / network drive" if it["via"] == "network drive" else "TV media player"),
                     "started": it["first_seen"], "external": True})
     return out
+
+
+def stats_ips():
+    """This server's own addresses."""
+    return security.own_addresses()
 
 
 def serve(app, host, port):

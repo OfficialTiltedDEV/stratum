@@ -69,6 +69,8 @@ const SVG = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+  apps: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><path d="M17.25 13.5v7.5M13.5 17.25H21"/>',
+  broom: '<path d="M19 3 12 12M8 11l6 5-3 5H3c2-2 3-6 5-10z"/><path d="M7 21l2-4"/>',
   fan: '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s3 4 0 6l-2 1.5M14 12c4 0 7 1 7 4s-4 3-6 0l-1.5-2M12 14c0 4-1 7-4 7s-3-4 0-6l2-1.5M10 12c-4 0-7-1-7-4s4-3 6 0l1.5 2"/>',
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
 };
@@ -166,9 +168,9 @@ function shell() {
    </header>
    <nav class="side">
     <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}${link('fans', 'fan', 'Fans')}
-    <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') : ''}
+    <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') + link('cleaner', 'broom', 'Disk cleaner') : ''}
     <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
-    <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
+    <div class="grp">CONTROL</div>${a ? link('apps', 'apps', 'Apps') + link('security', 'shield', 'Security') + link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
     <div class="grow"></div>
     <div class="who"><div class="row"><span>USER</span><b>${esc(ME.user.name)}</b></div>
      <div class="row"><span>ROLE</span><b>${a ? 'admin' : 'user'}${ME.user.readonly ? ' · ro' : ''}</b></div>
@@ -232,7 +234,8 @@ function navigate() {
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
-    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans};
+    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans,
+    apps: viewApps, security: viewSecurity, cleaner: viewCleaner};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);

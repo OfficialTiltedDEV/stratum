@@ -116,6 +116,7 @@ cat > /usr/local/bin/stratum <<'CMD'
 #   sudo stratum network-share     Windows/Mac network drive (Samba)
 #   sudo stratum dlna              let smart TVs find your movies (DLNA)
 #   sudo stratum nvidia            use an NVIDIA graphics card for video conversion
+#   sudo stratum unblock [ADDRESS]  let a blocked address in again
 #   sudo stratum adduser NAME [--admin] [--readonly] | passwd NAME | deluser NAME | users
 if [ "$(id -u)" -ne 0 ]; then echo "Run with sudo:  sudo stratum $*"; exit 1; fi
 case "$1" in
@@ -155,6 +156,10 @@ python3 -c "import liquidctl" 2>/dev/null || pkg_install liquidctl ||
 echo "==> Disk health monitoring (smartmontools)"
 command -v smartctl >/dev/null 2>&1 || [ -x /usr/sbin/smartctl ] || pkg_install smartmontools ||
   echo "Couldn't install smartmontools; disk health will show as unavailable."
+
+echo "==> Firewall tool for blocking addresses (nftables; only Stratum's own block list is added)"
+command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || pkg_install nftables ||
+  echo "Couldn't install nftables; blocked addresses are then only refused by Stratum itself."
 
 # Hardware video encoding: Intel Quick Sync through VA-API.
 if grep -q GenuineIntel /proc/cpuinfo 2>/dev/null; then

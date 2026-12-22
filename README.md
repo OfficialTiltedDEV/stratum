@@ -5,6 +5,18 @@ self-hosted web app.** Plain Python 3, no dependencies; ffmpeg optional.
 
 ![Stratum overview](docs/screenshots/1-overview.png)
 
+## Apps, Security and Disk cleaner
+
+- **Apps**: install Jellyfin, Navidrome, Nextcloud, Home Assistant, AdGuard Home, a Minecraft server and more with
+  one click. Each runs in its own Docker container (Docker is installed with the first app). Media shares are given to
+  apps read-only. App data is in `/var/lib/stratum-apps`. The web app has no access to Docker: it can only ask the root
+  helper for an app from the fixed list in `app/apps.py`.
+- **Security**: who is signed in (and sign them out), sign-in history, SSH attempts, open ports, and simple checks.
+  10 wrong passwords in an hour block an address (1 hour at home, 24 hours from outside). Blocks also go into the
+  firewall (nftables, a table of its own). Locked out? `sudo stratum unblock`.
+- **Disk cleaner**: duplicates (compared byte for byte before anything is deleted; one copy always stays), films in two
+  versions, biggest files, leftovers, and what fills each share. *Clean up the system* clears apt's downloads and old logs.
+
 ## Quick install
 
 On a Debian, Ubuntu, Fedora, Arch or openSUSE server (systemd), run:
