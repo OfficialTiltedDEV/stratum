@@ -1551,23 +1551,41 @@ function viewTerminal() {
 // ---------------------------------------------------------------- account
 function viewAccount() {
   view().innerHTML = pageHead('control / account', esc(ME.user.name), `${ME.user.admin ? 'administrator' : 'user'}${ME.user.readonly ? ' · read-only' : ''}`) +
-    `<div class="grid">${panel('Theme', `<div class="theme-grid" id="themes">${(window.StratumThemes ? StratumThemes.list : []).map(t => `
-        <button type="button" class="theme-card${StratumThemes.get() === t.id ? ' on' : ''}" data-theme-id="${t.id}" aria-pressed="${StratumThemes.get() === t.id}">
-          <span class="theme-sw">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>
-          <b>${esc(t.name)}</b><span class="sub">${esc(t.about)}</span></button>`).join('')}</div>
-      <div class="sub" style="margin-top:10px">The theme is saved on this device only, so your phone, computer and tablet can each have their own.
-        On the tablet, pick it in the tablet's menu (gear).</div>`, {cls: 'c12', tag: 'K0'})}
+    `<div class="grid">${panel('Theme', `<div class="theme-grid" id="themes"></div>
+      <label class="check" style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="theme-device"> Only on this device (the others keep the shared theme)</label>
+      <div class="sub" id="theme-note" style="margin-top:6px"></div>`, {cls: 'c12', tag: 'K0'})}
       ${panel('Change password', `<form class="form" id="pw">
       <label>Current password<input type="password" name="old" required autocomplete="current-password"></label>
       <label>New password<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
       <label>Repeat new password<input type="password" name="new2" required minlength="8" autocomplete="new-password"></label>
       <div><button class="primary" type="submit">Update password</button></div>
       <div class="sub">Changing your password signs out your other devices.</div></form>`, {cls: 'c6', tag: 'K1'})}</div>`;
-  $('#themes').onclick = e => {
+  const drawThemes = () => {
+    if (!window.StratumThemes || !$('#themes')) return;
+    const T = StratumThemes, cur = T.get(), name = id => (T.list.find(t => t.id === id) || {}).name || id;
+    $('#themes').innerHTML = T.list.map(t => `
+      <button type="button" class="theme-card${cur === t.id ? ' on' : ''}" data-theme-id="${t.id}" aria-pressed="${cur === t.id}">
+        <span class="theme-sw">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>
+        <b>${esc(t.name)}</b><span class="sub">${esc(t.about)}</span></button>`).join('');
+    $('#theme-device').checked = T.deviceOnly();
+    $('#theme-note').textContent = T.deviceOnly()
+      ? `This device shows ${name(cur)}; all other devices use ${name(T.server())}.`
+      : `All devices use ${name(T.server())}: computers, phones and the tablet switch within a minute.` +
+        (ME.user.admin ? '' : ' Only an admin can change the shared theme; tick the box to pick one for this device.');
+  };
+  drawThemes();
+  if (window.StratumThemes) StratumThemes.onChange(drawThemes);
+  $('#themes').onclick = async e => {
     const b = e.target.closest('[data-theme-id]'); if (!b || !window.StratumThemes) return;
-    StratumThemes.set(b.dataset.themeId);
-    $('#themes').querySelectorAll('.theme-card').forEach(c => { c.classList.toggle('on', c === b); c.setAttribute('aria-pressed', c === b); });
-    toast('theme: ' + b.querySelector('b').textContent);
+    const id = b.dataset.themeId, name = b.querySelector('b').textContent;
+    try {
+      if ($('#theme-device').checked || !ME.user.admin) { StratumThemes.setDevice(id); toast(`theme on this device: ${name}`); }
+      else { await StratumThemes.setAll(id); toast(`theme for all devices: ${name}`); }
+    } catch (err) { fail(err); }
+  };
+  $('#theme-device').onchange = e => {
+    if (!e.target.checked) { StratumThemes.setDevice(''); toast('this device follows the shared theme again'); }
+    else { StratumThemes.setDevice(StratumThemes.get()); drawThemes(); }
   };
   $('#pw').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target);

@@ -71,6 +71,8 @@ class App:
 # (method, path) -> (handler name, access) ; access: "public", "user", "admin"
 ROUTES = {
     ("GET", "/api/me"): ("me", "public"),
+    ("GET", "/api/theme"): ("theme_get", "public"),
+    ("POST", "/api/admin/theme"): ("theme_save", "admin"),
     ("POST", "/api/login"): ("login", "public"),
     ("POST", "/api/logout"): ("logout", "public"),
     ("POST", "/api/account/password"): ("change_password", "user"),
@@ -783,6 +785,23 @@ class Handler(BaseHTTPRequestHandler):
             self.app.store.config.save()
         print(f"fans: admin '{self.user['name']}' changed fan settings: {clean}", flush=True)
         self.fans_get()
+
+    # ---------------------------------------------------- theme (shared by every device)
+
+    THEMES = ("graphite", "datacenter", "tty", "noc", "synthwave", "blueprint", "frost", "bevel", "silver")
+
+    def theme_get(self):
+        # only a theme name: safe to give to the login screen and the tablet before they sign in
+        self._json({"theme": self.app.store.config.data.get("theme") or "graphite"})
+
+    def theme_save(self):
+        theme = self._body_json().get("theme")
+        if theme not in self.THEMES:
+            raise HttpError(400, "unknown theme")
+        with self.app.store.lock:
+            self.app.store.config.data["theme"] = theme
+            self.app.store.config.save()
+        self.theme_get()
 
     # ---------------------------------------------------- status light
 

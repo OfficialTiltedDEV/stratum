@@ -58,8 +58,9 @@ If your server was installed before the `update` command existed, run this once 
   movie night). Works with Asetek-made coolers through liquidctl: Corsair Hydro H80i GT, H100i GTX,
   H110i GTX, H80i v2, H100i v2, H115i, EVGA CLC and others. Settings and a test on the Fans page.
 - **Themes**: Graphite (standard), Datacenter, TTY, NOC Wall, Synthwave, Blueprint, Frost, Bevel and Silver.
-  Chosen per device on the Account page (or in the tablet's menu), so the tablet and your phone can
-  differ. Fonts are bundled, so themes work without internet.
+  An admin picks one on the Account page and every device follows within a minute (computers,
+  phones, the tablet, even the login screen). A device can keep its own instead ("only on this
+  device", or the tablet's menu). Fonts are bundled, so themes work without internet.
 - **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
   Paste with Ctrl+V (Ctrl+Shift+C copies), or with the **Paste** button on phones and tablets: it
   opens a box to paste into, then **Insert** or **Insert & run**.
