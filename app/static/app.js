@@ -493,7 +493,7 @@ async function viewFiles(parts) {
   };
   const w = d.writable;
   view().innerHTML = pageHead('storage / files', esc(share), `${entries.length} item(s)${w ? '' : ' · <span class="pill warn">read-only</span>'}`) + crumbs() +
-    `<div class="toolbar">
+    `<div class="toolbar" id="f-tools">
       ${w ? `<button class="primary" data-a="upload">${icon('upload')} Upload</button><button data-a="upload-dir">${icon('upload')} Folder</button>
       <button data-a="mkdir">${icon('plus')} New folder</button>` : ''}
       <button data-a="zip" disabled>${icon('download')} Download</button>
@@ -551,7 +551,7 @@ async function viewFiles(parts) {
     if ('rn' in t.dataset) return rename(en);
     if ('del' in t.dataset) return remove([en]);
   };
-  view().querySelector('.toolbar').onclick = e => {
+  $('#f-tools').onclick = e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     const chosen = entries.filter(x => sel.has(x.name));
     if (a === 'upload') $('#f-up').click();
