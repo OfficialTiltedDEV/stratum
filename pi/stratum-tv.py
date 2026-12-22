@@ -24,8 +24,11 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.18.4"  # same number as the server release
+VERSION = "2.19.0"  # same number as the server release
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+PREFS = os.path.join(os.path.expanduser("~"), ".stratum-tv-player.json")  # subtitle/sound choices
+INFO = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-film.json")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-mpv.sock")
 
 
@@ -54,11 +57,12 @@ class Mpv:
         self.cast = None
         self.title = ""
         self.lock = threading.Lock()
+        self.on_next = None  # called with {"share", "path"} when the next episode should start
 
     def playing(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def play(self, url, resume, cast, title):
+    def play(self, url, resume, cast, title, info=None):
         self.stop()
         try:
             os.unlink(SOCK)
@@ -66,12 +70,26 @@ class Mpv:
             pass
         cmd = ["mpv", "--fs", "--no-terminal", "--cursor-autohide=always", "--hwdec=auto-safe", "--keep-open=no", "--force-window=immediate",
                "--input-ipc-server=" + SOCK, "--title=" + title, "--osd-font-size=40",
-               "--sub-auto=fuzzy", "--cache=yes", "--demuxer-max-bytes=200MiB", url]
+               "--sub-auto=no", "--cache=yes", "--demuxer-max-bytes=200MiB", url]
+        menu = os.path.join(HERE, "stratum-osd.lua")
+        if os.path.exists(menu):  # Stratum's own menu instead of mpv's
+            with open(INFO, "w") as f:
+                json.dump(dict(info or {}, title=title), f)
+            cmd[1:1] = ["--osc=no", "--osd-bar=no", "--osd-level=0", "--input-default-bindings=no", "--script=" + menu,
+                        "--script-opts-append=stratum-info=" + INFO, "--script-opts-append=stratum-prefs=" + PREFS]
         if resume and resume > 5:
             cmd.insert(1, f"--start={int(resume)}")
         log("play", title, "from", int(resume or 0), "s")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
         self.cast, self.title = cast, title
+        threading.Thread(target=self._ended, args=(self.proc, (info or {}).get("next")), daemon=True).start()
+
+    def _ended(self, proc, nxt):
+        """0 = played to the end, 42 = "Next episode" pressed; stopping quits with 10."""
+        code = proc.wait()
+        if self.proc is proc and nxt and self.on_next and code in (0, 42):
+            log("next episode")
+            self.on_next(nxt)
 
     def command(self, *args):
         if not self.playing():
@@ -97,7 +115,7 @@ class Mpv:
 
     def stop(self):
         if self.playing():
-            self.command("quit")
+            self.command("quit", 10)
             try:
                 self.proc.wait(3)
             except subprocess.TimeoutExpired:
@@ -113,13 +131,14 @@ class Mpv:
                 "paused": bool(self.command("get_property", "pause")), "volume": self.command("get_property", "volume")}
 
     def do(self, op, value=0):
-        if op == "playpause":
-            self.command("cycle", "pause")
+        if op == "key":  # a button on the TV remote: the menu decides what it does
+            self.command("script-message", "stratum-key", value)
+        elif op == "playpause":
+            self.command("script-message", "stratum-key", "playpause")
         elif op == "seek":
-            self.command("seek", value, "relative")
-            self.command("show-progress")
+            self.command("script-message", "stratum-skip", str(value))
         elif op == "volume":
-            self.command("add", "volume", value)
+            self.command("script-message", "stratum-volume", str(value))
         elif op == "stop":
             self.stop()
 
@@ -242,9 +261,9 @@ def cec_remote(player, keys=None):
     ui = keys
     ui_keys = {"up": "up", "down": "down", "left": "left", "right": "right", "select": "enter", "play": "enter",
                "exit": "back", "back": "back", "return": "back", "stop": "back"}
-    playing_keys = {"play": ("playpause", 0), "pause": ("playpause", 0), "select": ("playpause", 0),
-            "right": ("seek", 30), "fast forward": ("seek", 30), "left": ("seek", -30), "rewind": ("seek", -30),
-            "up": ("seek", 300), "down": ("seek", -300), "stop": ("stop", 0), "exit": ("stop", 0), "back": ("stop", 0)}
+    film_keys = dict(ui_keys, play="playpause", pause="playpause", stop="stop", **{
+        "fast forward": "right", "rewind": "left", "sub picture": "subs", "sound select": "sound",
+        "root menu": "menu", "setup menu": "menu", "contents menu": "menu"})
     while True:
         try:
             # -d 16: key presses are logged at debug level ("key pressed: right (4) ...")
@@ -278,8 +297,8 @@ def cec_remote(player, keys=None):
                 last = (key, time.time())
                 log("TV remote:", key)
                 if player.playing():
-                    if key in playing_keys:
-                        player.do(*playing_keys[key])
+                    if key in film_keys:
+                        player.do("key", film_keys[key])
                 elif ui and key in ui_keys:
                     ui.push(ui_keys[key])  # the TV page moves around with it
             log("TV remote: cec-client stopped, trying again")
@@ -314,6 +333,13 @@ def main():
         return
     cfg = load_config()
     player = Mpv()
+
+    def play_next(n):
+        try:
+            call(cfg, "POST", "/api/tv/play", {"share": n["share"], "path": n["path"], "resume": 0}, timeout=15)
+        except Exception as e:
+            log("next episode:", e)
+    player.on_next = play_next
     threading.Thread(target=reporter, args=(cfg, player), daemon=True).start()
     keys = Keys()
     threading.Thread(target=key_server, args=(keys, player), daemon=True).start()
@@ -334,7 +360,7 @@ def main():
             continue
         try:
             if c["op"] == "play":
-                player.play(c["url"], c.get("resume", 0), c.get("cast"), c.get("title") or "Stratum")
+                player.play(c["url"], c.get("resume", 0), c.get("cast"), c.get("title") or "Stratum", c.get("info"))
             else:
                 player.do(c["op"], c.get("value", 0))
         except Exception as e:

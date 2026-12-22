@@ -85,6 +85,13 @@ if [ "$1" = "update" ]; then
   echo "1/3 Downloading the newest Stratum TV"
   curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py.new" ||
     { echo "Couldn't download it. Is the Pi online?"; exit 1; }
+  curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/stratum-osd.lua" -o "$DIR/stratum-osd.lua.new" ||
+    { echo "Couldn't download it. Is the Pi online?"; exit 1; }
+  chmod 644 "$DIR/stratum-osd.lua.new" && mv "$DIR/stratum-osd.lua.new" "$DIR/stratum-osd.lua"
+  if ! fc-list 2>/dev/null | grep -qi "JetBrains"; then
+    echo "    ... and Stratum's fonts (once)"
+    DEBIAN_FRONTEND=noninteractive timeout 180 apt-get install -y -q --no-install-recommends fonts-inter fonts-jetbrains-mono >/dev/null 2>&1 || true
+  fi
   chmod 755 "$DIR/stratum-tv.py.new" && mv "$DIR/stratum-tv.py.new" "$DIR/stratum-tv.py"
   curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/setup-tv.sh" -o /opt/stratum-tv-setup.sh || true
   echo "2/3 Restarting (the TV goes black for a moment)"
@@ -139,6 +146,7 @@ CHROMIUM=chromium
 apt-cache show chromium >/dev/null 2>&1 || CHROMIUM=chromium-browser
 DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
   cage "$CHROMIUM" mpv cec-utils python3 fonts-dejavu-core ca-certificates curl
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends fonts-inter fonts-jetbrains-mono || true
 command -v chromium >/dev/null 2>&1 && BROWSER=chromium || BROWSER=chromium-browser
 
 id "$USER_TV" >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin "$USER_TV"
@@ -148,6 +156,7 @@ mkdir -p "$DIR"
 if [ -f "$(dirname "$0")/stratum-tv.py" ]; then cp "$(dirname "$0")/stratum-tv.py" "$DIR/"
 else curl -fsSL "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py"; fi
 chmod 755 "$DIR/stratum-tv.py"
+curl -fsSL "$RAW/pi/stratum-osd.lua" -o "$DIR/stratum-osd.lua"
 
 echo "==> Pairing with Stratum"
 STRATUM_TV_CONFIG=/etc/stratum-tv.json python3 "$DIR/stratum-tv.py" --register "$SERVER" "$CODE"

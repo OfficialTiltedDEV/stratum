@@ -335,7 +335,7 @@
     return parts.join('');
   };
   const loadStats = async () => {
-    try { stats = await api('api/panel'); $('#stats').innerHTML = fmtStats(stats); if (mode === 'saver') $('#sv-stats').innerHTML = fmtStats(stats, true); drawOverview(); } catch (e) {}
+    try { stats = await api('api/panel'); $('#stats').innerHTML = fmtStats(stats); if (mode === 'saver') drawSaver(); drawOverview(); } catch (e) {}
     setTimeout(loadStats, 5000);
   };
   const tick = () => {
@@ -344,15 +344,34 @@
     $('#clock').textContent = hm; $('#date').textContent = ds; $('#sv-clock').textContent = hm; $('#sv-date').textContent = ds;
     if (mode !== 'saver' && Date.now() - lastKey > 4 * 60000) startSaver();
   };
-  let svTimer = null, svFlip = false;
-  const svNext = () => {
-    const all = rows.flatMap(r => r.items).filter(i => i.poster);
-    const pick = all[Math.floor(Math.random() * all.length)];
-    const [a, b] = svFlip ? ['#sv-a', '#sv-b'] : ['#sv-b', '#sv-a']; svFlip = !svFlip;
-    if (pick) { const img = $(a); img.onload = () => { img.classList.add('on'); $(b).classList.remove('on'); }; img.src = art(pick); }
-    svTimer = setTimeout(svNext, 15000);
+  // the screensaver's stats: one tile per thing, refreshed every 5 seconds
+  const drawSaver = () => {
+    const s = stats; if (!s) return;
+    const tile = (h, big, unit, line, pct, color) => `<div class="sv-t"><h4>${h}</h4><b>${big}<small>${unit}</small></b><p>${line || '&nbsp;'}</p>${pct == null ? '' : `<div class="m"><i style="width:${Math.min(pct, 100)}%;background:${color || col(pct)}"></i></div>`}</div>`;
+    const split = v => { const [n, u] = fmtB(v).split(' '); return [n, ' ' + u]; };
+    const pkg = (s.temperatures || []).find(x => /package|tctl|tdie/i.test(x.label)), mem = s.memory || {}, e = s.energy;
+    const net = (s.network || []).reduce((a, n) => ({rx: a.rx + n.rx_rate, tx: a.tx + n.tx_rate}), {rx: 0, tx: 0}), rx = split(net.rx);
+    const t = [tile('Processor', Math.round(s.cpu.percent), '%', pkg ? pkg.celsius.toFixed(0) + ' °C' : 'load ' + (s.cpu.load || [0])[0].toFixed(2), s.cpu.percent),
+      tile('Memory', Math.round(mem.percent || 0), '%', fmtB(mem.used) + ' of ' + fmtB(mem.total), mem.percent || 0),
+      tile('Network', '↓ ' + rx[0], rx[1] + '/s', '↑ ' + rate(net.tx))];
+    const g = (s.gpus || []).filter(x => x.temp != null);
+    if (g.length) t.push(tile(g.length > 1 ? 'Graphics cards' : 'Graphics card', g.map(x => x.temp.toFixed(0)).join(' · '), '°C', g.map(x => (x.power_estimated ? '≈' : '') + Math.round(x.power || 0) + ' W').join(' · ')));
+    if (e) t.push(tile('Power', Math.round(e.watts), 'W', (e.today.cost || 0).toFixed(2) + ' kr today'));
+    const full = (s.shares || []).filter(x => !x.missing && x.total).sort((a, b) => b.percent - a.percent)[0];
+    if (full) { const f = split(full.free); t.push(tile('Fullest disk', f[0], f[1] + ' free', esc(full.name), full.percent)); }
+    const dh = s.disk_health || [], bad = dh.filter(d => d.status !== 'ok');
+    if (dh.length) t.push(tile('Disk health', dh.length - bad.length, ' of ' + dh.length + ' ok', bad.length ? esc(bad[0].model) : 'all healthy', (dh.length - bad.length) / dh.length * 100, bad.length ? 'var(--warn)' : 'var(--ok)'));
+    $('#sv-stats').innerHTML = t.join('');
+    const al = s.alerts || [], n = $('#sv-note');
+    n.textContent = al.length ? '⚠ ' + al[0].title + (al.length > 1 ? ` (+${al.length - 1} more)` : '') : '';
+    n.className = al.some(a => a.severity === 'crit') ? 'crit' : '';
   };
-  const startSaver = () => { mode = 'saver'; $('#saver').hidden = false; $('#sv-stats').innerHTML = fmtStats(stats, true); svNext(); };
+  let svTimer = null;
+  const svMove = () => {  // drifts a little, so nothing burns into the TV
+    $('#sv-in').style.transform = `translate(${(Math.random() * 3 - 1.5).toFixed(2)}vw, ${(-Math.random() * 14).toFixed(2)}vw)`;
+    svTimer = setTimeout(svMove, 30000);
+  };
+  const startSaver = () => { mode = 'saver'; $('#saver').hidden = false; drawSaver(); svMove(); };
   const stopSaver = () => { mode = 'home'; $('#saver').hidden = true; clearTimeout(svTimer); lastKey = Date.now(); };
 
   const loadLibrary = async () => {

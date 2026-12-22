@@ -19,6 +19,7 @@ from . import VERSION, fans, files, health, media, players, stats, terminal
 from .hls import HlsBusy
 from .nowplaying import device_name
 from .files import PathError
+from .meta import parse_name
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -988,12 +989,38 @@ class Handler(BaseHTTPRequestHandler):
             resume = max(0.0, float(resume or 0))
         except (TypeError, ValueError):
             resume = 0.0
+        info = {"colors": _theme_colors(self.app.store.config.data.get("theme")), "subs": [], "sub": "", "next": None}
+        for s in media.find_subtitles(abs_path):
+            f = os.path.join(os.path.dirname(abs_path), s["file"])
+            st = self.app.players.new_cast(user_name, share["name"], files.rel_of(share["path"], f), f, s["file"], tv)
+            parts = s["label"].split(".") if s["label"] != "Subtitles" else []
+            lang = next((p for p in parts if re.fullmatch(r"[A-Za-z]{2,3}", p)), "")
+            info["subs"].append({"url": f"http://{ip}:{self.server.server_address[1]}/api/cast/{st}/{urllib.parse.quote(s['file'])}",
+                                 "lang": lang, "label": " ".join(p for p in parts if p != lang)})
+        _, clean, year, episode = parse_name(rel)
+        title = title or (string.capwords(clean) if clean.isupper() or clean.islower() else clean)
+        info["sub"] = " · ".join(str(x) for x in ((m or {}).get("episode") or episode, (m or {}).get("year") or year) if x)
+        if episode:
+            info["next"] = self._next_episode(user_name, share, rel)
         try:
-            self.app.players.send(tv, {"op": "play", "url": url, "cast": token, "resume": resume,
+            self.app.players.send(tv, {"op": "play", "url": url, "cast": token, "resume": resume, "info": info,
                                        "title": title or os.path.splitext(name)[0]})
         except players.PlayerError as e:
             raise HttpError(409, str(e))
         print(f"tv: '{user_name}' plays {rel!r} on {self.app.players.name(tv)}", flush=True)
+
+    def _next_episode(self, user_name, share, rel):
+        """The episode after this one: same series (by file name), in the same share."""
+        _, title, _, episode = parse_name(rel)
+        after = []
+        for i in self.app.library.get("video", [share]):
+            k, t, _, ep = parse_name(i["path"])
+            if k == "tv" and t.lower() == title.lower() and ep > episode:
+                after.append((ep, i["path"], t))
+        if not after:
+            return None
+        ep, path, t = min(after)
+        return {"share": share["name"], "path": path, "title": f"{t} {ep}"}
 
     def tv_status(self):
         self.app.players.report(self._tv(), self._body_json())
@@ -1470,6 +1497,31 @@ def _meta_brief(m, overview=False):
 
 
 _ext_cache = {"mtime": None, "data": None}
+
+
+_THEME_CSS = {}
+
+
+def _theme_colors(theme):
+    """The shared theme's colours for the TV player's menu (only plain #rrggbb ones; it has defaults)."""
+    if not _THEME_CSS:
+        _THEME_CSS[""] = ""
+        try:
+            with open(os.path.join(STATIC_DIR, "themes.css"), encoding="utf-8") as f:
+                for m in re.finditer(r'html\[data-theme="(\w+)"\]\{(--[^}]*)\}', f.read()):
+                    _THEME_CSS[m.group(1)] = m.group(2)
+        except OSError:
+            pass
+    css, out = _THEME_CSS.get(theme or "", ""), {}
+    for var, name in (("accent", "accent"), ("accent-ink", "ink"), ("panel", "panel"), ("text", "text"), ("dim", "dim")):
+        m = re.search(r"--%s:\s*#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\s*(?:;|$)" % var, css)
+        if m:
+            h = m.group(1)
+            out[name] = "#" + (h if len(h) == 6 else "".join(c * 2 for c in h))
+    if "panel" not in out and "text" in out:  # see-through panel: use the page's background instead
+        m = re.search(r"--bg:\s*#([0-9a-fA-F]{6})", css)
+        out["panel"] = "#" + m.group(1) if m else "#10141a"
+    return out
 
 
 def external_playing(app):
