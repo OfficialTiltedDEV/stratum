@@ -22,6 +22,8 @@ const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 
 const TERM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>';
 const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
+// A Stratum TV (Raspberry Pi) opens /panel#tv=TOKEN: keep the token, then hide it from the address bar.
+if (/^#tv=/.test(location.hash)) { localStorage.setItem(TOKEN_KEY, decodeURIComponent(location.hash.slice(4))); history.replaceState(null, '', location.pathname); }
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let prefs = Object.assign({night: 'dim', speak: false}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
 if (typeof prefs.dim === 'boolean') { prefs.night = prefs.dim ? 'dim' : 'off'; delete prefs.dim; }  // older setting

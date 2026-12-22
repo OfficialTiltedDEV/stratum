@@ -375,3 +375,7 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .gpu-row + .gpu-row{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .gpu-k{min-width:0}
 @media (max-width:900px){.gpu-row{grid-template-columns:repeat(2,minmax(0,1fr))}.gpu-row > :first-child{grid-column:1 / -1}}
+
+/* Play on TV */
+.tv-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel2)}
+.tv-remote{display:inline-flex;gap:4px}.tv-remote .icon{min-width:36px;font-family:var(--mono);font-size:12px}

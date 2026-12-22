@@ -261,6 +261,26 @@ copied in with `sudo`, belong to another user, and Stratum runs as its own restr
 **Disks → Fix permissions**: everything in your shares is handed to Stratum. Only folders inside
 `/srv/stratum` are changed (never system files), and links are not followed.
 
+## Stratum TV (Raspberry Pi on the TV)
+
+A Raspberry Pi (a Pi 5 with 2 GB is plenty) connected to a TV with HDMI becomes a Stratum player:
+
+- **When idle**, the TV shows your Stratum **overview** (like the tablet panel, at TV size).
+- **Play on TV**: open a film in Stratum on your phone and press **Play on TV**. The Pi plays the original file
+  full-screen with mpv (MKV, HEVC, 4K, surround; nothing is converted) and continues where you left off.
+  Your phone shows a remote (pause, ±30 s, volume, stop); the TV's own remote works too if the TV
+  supports HDMI-CEC (play/pause, ←/→ = ±30 s, ↑/↓ = ±5 min, stop/back).
+- Progress syncs back to Stratum, and it appears in **Now playing**. Afterwards the TV shows the overview again.
+
+Set up: install **Raspberry Pi OS Lite (64-bit)** on the Pi (Raspberry Pi Imager; turn on SSH and Wi-Fi or use
+a cable). In Stratum: **Administration → TV players → Add TV**; it shows a one-line command with a setup
+code. Run it on the Pi; the TV shows your overview when it's done. Remove it from the Pi with
+`sudo sh /opt/stratum-tv-setup.sh remove`, and from Stratum with the bin icon in TV players.
+
+How it stays safe: the setup code works once, for 15 minutes (and guessing is blocked); the Pi gets its own
+token that can only read the overview, receive "play" commands and report what it plays. Each film is
+sent through a one-time address that only works for that file, for a few hours.
+
 ## Watching on your TV
 
 **LG, Samsung, Sony, Philips and most other smart TVs:** run

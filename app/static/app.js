@@ -775,7 +775,7 @@ async function viewWatch(parts) {
     `<div class="watch"><div id="w-msg"></div><div class="screen"><video id="vid" controls playsinline preload="metadata"></video>
      <div class="seek" id="w-seekbar" style="display:none"><span id="w-cur">0:00</span><input type="range" id="w-seek" min="0" max="${Math.floor(info.duration || 0)}" value="0" step="1"><span>${clock(info.duration)}</span></div></div>
      <div class="meta"><span id="w-mode"></span>
-      ${info.subtitles.length ? `<span class="pill">${info.subtitles.length} subtitle track(s)</span>` : ''}<span id="w-resume"></span></div></div>`;
+      ${info.subtitles.length ? `<span class="pill">${info.subtitles.length} subtitle track(s)</span>` : ''}<span id="w-resume"></span></div><div id="w-tv"></div></div>`;
   // movie information (poster, year, rating, description)
   api('api/media/meta?' + qs({share, path})).then(r => {
     const m = r.meta, box = document.createElement('div');
@@ -812,6 +812,52 @@ async function viewWatch(parts) {
       };
     };
   }).catch(() => {});
+  // ---- Play on TV (Stratum TV on a Raspberry Pi): works for every format, the Pi plays the original file
+  let localPos = () => 0;
+  (async () => {
+    let tvs = [];
+    try { tvs = (await api('api/tvs')).tvs; } catch (e) { return; }
+    if (!tvs.length || !$('#w-tv')) return;
+    let tvTimer = null, chosen = tvs[0].id;
+    const clk = s => clock(Math.max(0, s || 0));
+    const draw = list => {
+      const box = $('#w-tv'); if (!box) return clearTimeout(tvTimer);
+      const t = list.find(x => x.id === chosen) || list[0], st = t.status || {};
+      const mine = st.playing && st.item && st.item.share === share && st.item.path === path;
+      box.innerHTML = `<div class="tv-bar">
+        ${list.length > 1 ? `<select id="tv-pick">${list.map(x => `<option value="${x.id}" ${x.id === chosen ? 'selected' : ''}>${esc(x.name)}${x.status.online ? '' : ' (offline)'}</option>`).join('')}</select>` : ''}
+        <button class="primary" id="tv-play" ${st.online ? '' : 'disabled'}>${icon('video')} ${mine ? 'Restart on' : 'Play on'} ${esc(t.name)}</button>
+        ${st.playing ? `<span class="tv-remote">
+          <button class="icon" data-tv="seek" data-v="-30" title="Back 30 s">−30</button>
+          <button class="icon" data-tv="playpause" title="Pause / play">${icon(st.paused ? 'play' : 'pause')}</button>
+          <button class="icon" data-tv="seek" data-v="30" title="Forward 30 s">+30</button>
+          <button class="icon" data-tv="volume" data-v="-10" title="Quieter">−</button><button class="icon" data-tv="volume" data-v="10" title="Louder">+</button>
+          <button class="icon" data-tv="stop" title="Stop">${icon('x')}</button></span>
+          <span class="sub">${mine ? '' : esc(st.title || 'something else') + ' · '}${st.paused ? 'paused' : 'playing'} · ${clk(st.pos)} / ${clk(st.dur)}</span>`
+          : `<span class="sub">${st.online ? 'plays the original file on the TV, from where you are now' : 'the TV is offline (is the Pi switched on?)'}</span>`}</div>`;
+    };
+    const load = async () => {
+      clearTimeout(tvTimer);
+      if (!$('#w-tv')) return;
+      try { draw((await api('api/tvs')).tvs); } catch (e) {}
+      tvTimer = setTimeout(load, 2000);
+    };
+    $('#w-tv').onclick = async e => {
+      if (e.target.closest('#tv-play')) {
+        let resume = localPos();
+        if (resume < 5) {
+          try { const p = (await api('api/media/progress')).items || []; const it = (Array.isArray(p) ? p : []).find(x => x.share === share && x.path === path); if (it && it.pos < it.dur - 30) resume = it.pos; } catch (err) {}
+        }
+        try { await api('api/tvs/play', {method: 'POST', body: {tv: chosen, share, path, resume}}); const vv = $('#vid'); if (vv) vv.pause(); toast('starting on the TV…'); setTimeout(load, 1500); }
+        catch (err) { fail(err); }
+        return;
+      }
+      const b = e.target.closest('[data-tv]'); if (!b) return;
+      try { await api('api/tvs/control', {method: 'POST', body: {tv: chosen, op: b.dataset.tv, value: +(b.dataset.v || 0)}}); setTimeout(load, 600); } catch (err) { fail(err); }
+    };
+    $('#w-tv').onchange = e => { if (e.target.id === 'tv-pick') { chosen = e.target.value; load(); } };
+    load();
+  })();
   const v = $('#vid');
   if (mode === 'none') {
     $('#w-msg').innerHTML = `<div class="notice">This format (${esc(ext(info.name))}${info.vcodec ? ', ' + esc(info.vcodec) : ''}) can't play in a browser directly. Install <code>ffmpeg</code> on the server to convert it while it plays, or download the file.</div>`;
@@ -820,6 +866,7 @@ async function viewWatch(parts) {
   let offset = 0, lastSave = 0;
   const dur = () => info.duration || v.duration || 0;
   const pos = () => offset + (v.currentTime || 0);
+  localPos = pos;
   const setTracks = () => {
     $$('track', v).forEach(t => t.remove());
     info.subtitles.forEach((s, i) => {
@@ -1073,6 +1120,7 @@ async function viewAdmin() {
     ${panel('Notifications', '<div id="a-notify"></div>', {cls: 'c6', tag: 'A6', right: 'push alerts to your phone'})}
     ${panel('Updates & power', '<div id="a-updates"></div>', {cls: 'c6', tag: 'A7'})}
     ${panel('Display panels', '<div id="a-panels"></div>', {cls: 'c12', tag: 'A5', flush: true, right: 'always-on stats screens, e.g. a tablet next to the server'})}
+    ${panel('TV players', '<div id="a-tvs"></div>', {cls: 'c12', tag: 'A5b', flush: true, right: 'a Raspberry Pi on a TV: shows the overview, plays films from Play on TV'})}
     ${panel('Monitored services', `<div class="form" style="max-width:none"><label>systemd units, comma separated<input type="text" id="a-svcs" value="${esc(cfg.services.join(', '))}" placeholder="ssh, smbd, docker, nginx"></label>
       <div><button class="primary" data-a="save">Save shares &amp; services</button></div></div>`, {cls: 'c12', tag: 'A4'})}
   </div>`;
@@ -1278,6 +1326,39 @@ async function viewAdmin() {
        <td style="text-align:right"><button class="danger" data-unpair="${esc(p.id)}">${icon('trash')} Unpair</button></td></tr>`).join('') ||
        '<tr><td colspan="4" class="sub">No screens paired yet.</td></tr>'}</table>`;
   };
+  const loadTvs = async () => {
+    if (!$('#a-tvs')) return;
+    let tvs = [];
+    try { tvs = (await api('api/tvs')).tvs; } catch (e) {}
+    $('#a-tvs').innerHTML = `<div style="padding:12px 14px;border-bottom:1px solid var(--line)" class="sub">
+        Put Raspberry Pi OS Lite (64-bit) on a Raspberry Pi, connect it to the TV with HDMI, then press <b>Add TV</b> and run the command it shows on the Pi.
+        <button id="tv-add" style="margin-left:10px">${icon('plus')} Add TV</button></div>` +
+      (tvs.length ? `<table class="tbl"><tr><th>TV</th><th>status</th><th>added</th><th></th></tr>${tvs.map(t => `<tr>
+        <td><b>${esc(t.name)}</b></td>
+        <td>${t.status.online ? `<span class="pill good">online</span> ${t.status.playing ? esc(t.status.title || 'playing') : '<span class="sub">showing the overview</span>'}` : '<span class="pill">offline</span>'}</td>
+        <td class="sub">${when(t.created)}</td><td style="text-align:right"><button class="icon" title="Remove" data-tv-rm="${t.id}">${icon('trash')}</button></td></tr>`).join('')}</table>`
+       : '<div class="empty">No TVs yet.</div>');
+  };
+  $('#a-tvs').onclick = async e => {
+    if (e.target.closest('#tv-add')) {
+      const name = prompt('Name for this TV (e.g. Living room TV):', 'Living room TV'); if (name === null) return;
+      try {
+        const r = await api('api/admin/tvs/add', {method: 'POST', body: {name}});
+        const server = r.server || location.origin;
+        modal(`<h3>Set up "${esc(name)}"</h3>
+          <p>On the Raspberry Pi (Raspberry Pi OS Lite, 64-bit), run:</p>
+          <pre class="code" style="white-space:pre-wrap;word-break:break-all">curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh -s ${esc(server)} ${r.code}</pre>
+          <p>Or run it without the last two parts and type them when it asks:<br>server <code>${esc(server)}</code> · setup code <b style="font-size:20px;letter-spacing:.12em">${r.code}</b></p>
+          <p class="sub">The code works once and expires in 15 minutes. The TV shows your overview when it's done.</p>
+          <div class="toolbar" style="margin:0"><button data-close class="primary">Done</button></div>`);
+      } catch (err) { fail(err); }
+      return;
+    }
+    const b = e.target.closest('[data-tv-rm]'); if (!b) return;
+    if (!confirm('Remove this TV? It stops working until it is set up again.')) return;
+    try { await api('api/admin/tvs/remove', {method: 'POST', body: {id: b.dataset.tvRm}}); toast('TV removed'); loadTvs(); } catch (err) { fail(err); }
+  };
+  loadTvs();
   $('#a-panels').onclick = async e => {
     const ap = e.target.closest('[data-approve]'), un = e.target.closest('[data-unpair]');
     try {

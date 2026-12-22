@@ -149,11 +149,13 @@ def main():
     meta = Meta(store, library, paused=now.is_movie_night)
     threading.Thread(target=meta.run, daemon=True).start()
     app = web.App(store, sampler, library, alerts, energy, devices, now, hls)
+    from app import players
+    app.players = players.Players(store)
     from app import lights
     app.lights = lights.Publisher(store, alerts, now)
     threading.Thread(target=app.lights.run, daemon=True).start()
     app.meta = meta
-    now.external_source = lambda: web.external_playing(app)
+    now.external_source = lambda: web.external_playing(app) + app.players.now_items()
     httpd = web.serve(app, args.host, args.port)
     print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
     if not media.FFMPEG:
