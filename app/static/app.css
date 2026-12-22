@@ -416,4 +416,4 @@ h2.sec{font:600 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;c
 .cl-confirm{max-height:240px;overflow:auto;margin:12px 0;padding:10px 12px;border:1px solid var(--line);background:var(--bg2);font:12px/1.7 var(--mono);overflow-wrap:anywhere}
 
 /* phones: on short pages the menu bar must not stretch */
-@media (max-width:860px){.shell{align-content:start;grid-template-rows:auto auto 1fr}}
+@media (max-width:820px){.shell{align-content:start;grid-template-rows:auto auto 1fr}}
