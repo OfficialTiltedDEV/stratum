@@ -361,7 +361,7 @@ function tick() {
     $('#date').textContent = d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
   }
   const night = d.getHours() >= 23 || d.getHours() < 7;
-  $('#dim').style.opacity = prefs.night === 'dim' && night ? '.6' : '0';
+  if ($('#dim')) $('#dim').style.opacity = prefs.night === 'dim' && night ? '.6' : '0';
   if (mode === 'dash') ambient(lastData);
 }
 setInterval(tick, 1000);

@@ -67,3 +67,19 @@ html[data-theme="bevel"] .panel,html[data-theme="bevel"] .tile{border-radius:0!i
 html[data-theme="bevel"] .ph,html[data-theme="bevel"] .tile h2{background:linear-gradient(90deg,#000080,#1084d0)!important;color:#fff!important;margin:-1px -1px 8px!important;padding:4px 8px!important;font-family:"Silkscreen",monospace!important}
 html[data-theme="bevel"] .big,html[data-theme="bevel"] .val,html[data-theme="bevel"] .clock,html[data-theme="bevel"] b{font-family:"VT323",monospace!important;font-size:1.25em}
 html[data-theme="bevel"] button{border-radius:0!important;border:2px solid!important;border-color:#fff #404040 #404040 #fff!important;background:#c0c0c0!important;color:#000!important}
+
+/* ---- Silver: brushed aluminium, like the front panel of a premium NAS. Engraved labels, polished edges. */
+html[data-theme="silver"]{--bg:#c9ced4;--bg2:#c3c8cf;--panel:#e9ecef;--panel2:#dde1e6;--line:#aab1b9;--line2:#8c949e;--text:#16191d;--dim:#3f464f;--faint:#5c646e;
+ --accent:#1d5bbf;--accent2:#174a9c;--accent-ink:#ffffff;--ok:#1b7a3a;--warn:#955700;--bad:#b3261e;--info:#1d5bbf;
+ --sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--r:8px;color-scheme:light}
+html[data-theme="silver"] body{background-color:#c9ced4!important;
+ background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.10) 0 1px,rgba(0,0,0,.035) 1px 2px,transparent 2px 4px),
+ linear-gradient(180deg,#dfe3e7 0%,#c4c9d0 45%,#b9bfc6 100%)!important;background-attachment:fixed!important}
+html[data-theme="silver"] .panel,html[data-theme="silver"] .tile{background:linear-gradient(180deg,#f6f7f9 0%,#e4e7eb 55%,#d8dce1 100%)!important;
+ border:1px solid #9aa2ac!important;box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.08),0 1px 0 rgba(255,255,255,.6),0 6px 16px rgba(30,40,55,.18)!important}
+html[data-theme="silver"] .ph,html[data-theme="silver"] .tile h2{color:#3f464f!important;text-shadow:0 1px 0 rgba(255,255,255,.9);letter-spacing:.14em}
+html[data-theme="silver"] .topbar,html[data-theme="silver"] .side,html[data-theme="silver"] nav{background:linear-gradient(180deg,#eef0f2,#cfd4da)!important;
+ border-color:#9aa2ac!important;box-shadow:inset 0 1px 0 #fff}
+html[data-theme="silver"] h1,html[data-theme="silver"] .big,html[data-theme="silver"] .clock{text-shadow:0 1px 0 rgba(255,255,255,.85)}
+html[data-theme="silver"] .pill{background:linear-gradient(180deg,#fafbfc,#e2e5e9);text-shadow:0 1px 0 #fff}
+html[data-theme="silver"] button:not(.primary){background:linear-gradient(180deg,#fbfcfd,#dde1e6)!important;border-color:#9aa2ac!important;color:#16191d!important;box-shadow:inset 0 1px 0 #fff}
