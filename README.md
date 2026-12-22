@@ -261,6 +261,22 @@ copied in with `sudo`, belong to another user, and Stratum runs as its own restr
 **Disks → Fix permissions**: everything in your shares is handed to Stratum. Only folders inside
 `/srv/stratum` are changed (never system files), and links are not followed.
 
+## Downloads (torrents)
+
+Set up once with `sudo stratum downloads`. It installs **Transmission** and runs it as the `stratum` user, so
+downloaded files belong to Stratum (rename and delete them in the File manager as usual). Its control port
+listens on the server only (127.0.0.1:9091) with a random password; you use it through **Media → Downloads**
+(admins): paste a magnet link or choose a `.torrent` file, pick where to save it, and follow progress.
+
+Smart rules: pause during movie night, download only in the cheapest hours of the day (spot price; at night
+with a fixed price), pause when the disk has less than N GB free, stop sharing at a ratio, and speed limits.
+Downloads finished in a media share show up in Videos at once. A torrent you pause yourself stays paused;
+ones a rule paused are resumed automatically.
+
+Only download what you're allowed to (Linux installers, open and public-domain films, your own files):
+torrents also upload what you download to others. Remove it all again with `sudo stratum downloads remove`
+(your downloaded files are kept).
+
 ## Watching on your TV
 
 **LG, Samsung, Sony, Philips and most other smart TVs:** run

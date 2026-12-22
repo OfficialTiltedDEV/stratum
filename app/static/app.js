@@ -167,7 +167,7 @@ function shell() {
    <nav class="side">
     <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}${link('fans', 'fan', 'Fans')}
     <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') : ''}
-    <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
+    <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}${a ? link('downloads', 'download', 'Downloads') : ''}
     <div class="grp">CONTROL</div>${a ? link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
     <div class="grow"></div>
     <div class="who"><div class="row"><span>USER</span><b>${esc(ME.user.name)}</b></div>
@@ -232,7 +232,7 @@ function navigate() {
   const name = parts[0] || 'dashboard';
   $$('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'watch' && a.dataset.r === 'videos')));
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
-    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans};
+    photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans, downloads: viewDownloads};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);
@@ -1344,6 +1344,146 @@ async function lightPanel(host) {
     const b = e.target.closest('[data-lt]'); if (!b) return;
     try { draw(await api('api/admin/lights/test', {method: 'POST', body: {state: b.dataset.lt}})); toast('showing it for 15 seconds'); } catch (err) { fail(err); }
   });
+  load();
+}
+
+// ---- Downloads (BitTorrent through Transmission, set up with: sudo stratum downloads)
+async function viewDownloads() {
+  if (!ME.user.admin) return viewDashboard();
+  view().innerHTML = pageHead('media / downloads', 'Downloads', '<span id="dl-sub">loading…</span>',
+    `<button id="dl-pauseall">${icon('pause')} Pause all</button><button id="dl-resumeall">${icon('play')} Resume all</button>`) +
+    '<div id="dl-body"><div class="empty">loading…</div></div>';
+  let data = null, timer = null, rulesDrawn = false;
+  const hist = {down: [], up: []};
+  const rate = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB/s' : b >= 1024 ? (b / 1024).toFixed(0) + ' KB/s' : b > 0 ? b + ' B/s' : '—';
+  const eta = s => s < 0 ? '' : s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : s < 86400 ? (s / 3600).toFixed(1) + ' h' : Math.round(s / 86400) + ' days';
+  const stCls = t => t.error ? 'bad' : t.status === 'downloading' ? 'good' : t.status === 'sharing' ? 'info' : t.status === 'done' ? 'good' : t.status === 'paused' ? 'warn' : '';
+  const spark = (pts, color) => { const m = Math.max(...pts, 1); return `<svg viewBox="0 0 120 30" preserveAspectRatio="none" style="width:100%;height:34px;margin-top:6px"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts.map((v, i) => `${i * 120 / Math.max(pts.length - 1, 1)},${29 - v / m * 26}`).join(' ')}"/></svg>`; };
+  const toggle = (key, on, label, sub) => `<label class="tr-rule"><input type="checkbox" data-rule="${key}" ${on ? 'checked' : ''} hidden><span class="tr-sw ${on ? 'on' : ''}"><i></i></span><span><b>${label}</b><span class="sub">${sub}</span></span></label>`;
+
+  const drawSetup = () => {
+    $('#dl-sub').textContent = 'not set up yet';
+    $('#dl-body').innerHTML = `<div class="grid">${panel('Set up downloads', `
+      <p>Downloads use <b>Transmission</b>, a well-known torrent program. Run this once in the terminal:</p>
+      <pre class="code">sudo stratum downloads</pre>
+      <p class="sub">It runs Transmission as Stratum's own user (so the files are yours to rename and delete), keeps its control port on
+        this server only, and protects it with a random password. Take it away again with <code>sudo stratum downloads remove</code>;
+        files you downloaded are kept.</p>
+      <p class="sub">Only download things you're allowed to: Linux installers, open and public-domain films, your own files. Torrents
+        also share what you download with others.</p>`, {cls: 'c12', tag: 'D0'})}</div>`;
+  };
+
+  const draw = () => {
+    const d = data;
+    if (!d.installed) return drawSetup();
+    const ts = d.torrents || [];
+    const n = k => ts.filter(t => t.status === k).length;
+    $('#dl-sub').textContent = d.error ? 'Transmission is not answering' :
+      `${n('downloading')} downloading · ${n('sharing')} sharing · ↓ ${rate(d.down)} · ↑ ${rate(d.up)}`;
+    hist.down.push(d.down); hist.up.push(d.up); hist.down.splice(0, hist.down.length - 40); hist.up.splice(0, hist.up.length - 40);
+    const s = d.settings, ratio = d.total_down ? d.total_up / d.total_down : 0;
+    if (!$('#dl-add')) {
+      $('#dl-body').innerHTML = `<div class="grid">
+        ${panel('Add a download', `<div class="tr-add"><input type="text" id="dl-link" placeholder="Paste a magnet link or a .torrent web address…">
+          <button id="dl-file-btn">${icon('upload')} .torrent file</button><input type="file" id="dl-file" accept=".torrent,application/x-bittorrent" hidden>
+          <select id="dl-dest">${d.dests.map(x => `<option value="${esc(x.path)}">Save to: ${esc(x.label)}</option>`).join('')}</select>
+          <button class="primary" id="dl-add">${icon('plus')} Add</button></div>
+          <div class="sub" style="margin-top:8px">Or drop a .torrent file on this page. Films saved to a media share appear in <b>Videos</b> (with a poster) when they finish.</div>`, {cls: 'c12', tag: 'D1'})}
+        ${panel('Download', '<div id="dl-down"></div>', {cls: 'c3', tag: 'D2'})}
+        ${panel('Upload', '<div id="dl-up"></div>', {cls: 'c3', tag: 'D3'})}
+        ${panel('Shared back', '<div id="dl-ratio"></div>', {cls: 'c3', tag: 'D4'})}
+        ${panel('Space left', '<div id="dl-space"></div>', {cls: 'c3', tag: 'D5'})}
+        ${panel('Transfers', '<div id="dl-list"></div>', {cls: 'c12', tag: 'D6', flush: true})}
+        ${panel('Smart rules', '<div id="dl-rules"></div>', {cls: 'c6', tag: 'D7'})}
+        ${panel("Today's schedule", '<div id="dl-sched"></div>', {cls: 'c6', tag: 'D8'})}
+      </div>`;
+      const pref = d.dests.find(x => x.media && /movie|film/i.test(x.label)) || d.dests.find(x => x.media) || d.dests[0];
+      if (pref) $('#dl-dest').value = pref.path;
+      wire();
+    }
+    $('#dl-down').innerHTML = `<div class="big">${rate(d.down).replace(/ (\S+)$/, '<small> $1</small>')}</div><div class="sub">limit: ${s.down_kbs ? (s.down_kbs / 1024).toFixed(1) + ' MB/s' : 'none'}</div>${spark(hist.down, 'var(--accent)')}`;
+    $('#dl-up').innerHTML = `<div class="big">${rate(d.up).replace(/ (\S+)$/, '<small> $1</small>')}</div><div class="sub">limit: ${s.up_kbs ? (s.up_kbs / 1024).toFixed(1) + ' MB/s' : 'none'}</div>${spark(hist.up, 'var(--warn)')}`;
+    $('#dl-ratio').innerHTML = `<div class="big">${ratio.toFixed(2)}<small> ratio</small></div><div class="sub">${bytes(d.total_down)} downloaded · ${bytes(d.total_up)} uploaded</div>
+      <div class="meter" style="margin-top:8px"><i style="width:${Math.min(ratio / (s.ratio || 2) * 100, 100)}%;background:var(--ok)"></i></div>
+      <div class="sub" style="margin-top:6px">${s.ratio_on ? `sharing stops at ${s.ratio}` : 'no sharing limit'}</div>`;
+    $('#dl-space').innerHTML = d.free == null ? '<div class="sub">—</div>' : `<div class="big">${bytes(d.free).replace(/ (\S+)$/, '<small> $1</small>')}</div>
+      <div class="sub">where downloads go · pauses below ${s.min_free_gb} GB</div>`;
+    $('#dl-list').innerHTML = d.error ? `<div class="empty" style="color:var(--warn)">${esc(d.error)}</div>` : ts.length ? `<div class="tr-head"><span>name</span><span class="num">done</span><span>status</span><span>speed</span><span>peers · time left</span><span></span></div>` +
+      ts.map(t => `<div class="tr-row">
+        <div class="tr-name"><b>${esc(t.name)}</b><div class="sub">${t.size ? bytes(t.size) + ' · ' : ''}saving to ${esc(t.where || t.dir)}</div>
+          <div class="meter" style="margin:6px 0 0"><i style="width:${(t.done * 100).toFixed(1)}%;background:${t.error ? 'var(--bad)' : t.status === 'paused' ? 'var(--warn)' : t.done >= 1 ? 'var(--ok)' : 'var(--accent)'}"></i></div></div>
+        <div class="num"><b>${t.metadata < 1 ? '…' : (t.done * 100).toFixed(0) + '%'}</b></div>
+        <div><span class="pill ${stCls(t)}">${t.error ? 'error' : esc(t.status)}</span>${t.paused_by ? `<div class="sub">${esc(t.paused_by)}</div>` : ''}${t.error ? `<div class="sub" style="color:var(--bad)">${esc(t.error)}</div>` : ''}</div>
+        <div class="mono sub">↓ ${rate(t.down)}<br>↑ ${rate(t.up)}</div>
+        <div class="sub">${t.metadata < 1 ? 'finding the file list…' : t.peers + ' peers'}<br>${t.done >= 1 ? 'ratio ' + (t.ratio > 0 ? t.ratio.toFixed(2) : '0') : eta(t.eta)}</div>
+        <div class="tr-acts">${t.status === 'paused' || t.status === 'done' ? `<button class="icon" title="Resume" data-op="start" data-id="${t.id}">${icon('play')}</button>` : `<button class="icon" title="Pause" data-op="stop" data-id="${t.id}">${icon('pause')}</button>`}
+          <button class="icon" title="Remove from the list (keep the files)" data-op="remove" data-id="${t.id}">${icon('x')}</button>
+          <button class="icon" title="Remove and delete the files" data-op="delete" data-id="${t.id}">${icon('trash')}</button></div></div>`).join('')
+      : '<div class="empty">No downloads yet. Paste a magnet link above.</div>';
+    if (!rulesDrawn) {
+      rulesDrawn = true;
+      $('#dl-rules').innerHTML = toggle('night_pause', s.night_pause, 'Pause during movie night', 'So the films you watch never stutter.') +
+        toggle('cheap_hours', s.cheap_hours, `Download only in the ${s.cheap_count} cheapest hours`, d.cheap_from_prices ? 'Uses today\'s spot price (green in the schedule). Finished files keep sharing.' : 'With a fixed price: at night (green in the schedule).') +
+        toggle('ratio_on', s.ratio_on, `Stop sharing at ratio ${s.ratio}`, 'Give back about twice what you downloaded, then stop.') +
+        `<div class="tr-limits"><label>Download limit, MB/s<input type="number" min="0" step="0.5" id="dl-dl" value="${s.down_kbs / 1024}"></label>
+         <label>Upload limit, MB/s<input type="number" min="0" step="0.5" id="dl-ul" value="${s.up_kbs / 1024}"></label>
+         <label>Pause below, GB free<input type="number" min="0" id="dl-free" value="${s.min_free_gb}"></label></div>
+         <div class="sub" style="margin-top:6px">0 = no limit. A small upload limit (e.g. 2) keeps streaming and video calls smooth.</div>`;
+    }
+    const prices = d.prices_today || [], max = Math.max(...prices.filter(x => x != null), 0.01), hourNow = new Date().getHours();
+    $('#dl-sched').innerHTML = `<div style="display:flex;align-items:flex-end;gap:3px;height:120px">${Array.from({length: 24}, (_, h) => {
+        const p = prices[h], cheap = d.cheap_hours.includes(h);
+        return `<div title="${String(h).padStart(2, '0')}:00${p != null ? ' · ' + p.toFixed(2) + ' kr/kWh' : ''}" style="flex:1;height:${p != null ? Math.max(p / max * 100, 6) : 40}%;border-radius:2px 2px 0 0;background:${h === hourNow ? 'var(--accent)' : cheap ? 'var(--ok)' : 'var(--line2)'}"></div>`; }).join('')}</div>
+      <div style="display:flex;justify-content:space-between" class="sub mono"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+      <div class="sub" style="margin-top:10px"><span style="color:var(--ok)">■</span> cheapest hours ${String(d.cheap_hours[0]).padStart(2, '0')}–${String(d.cheap_hours[d.cheap_hours.length - 1] + 1).padStart(2, '0')}${s.cheap_hours ? ': downloads run here' : ' (rule off: downloads run any time)'} · <span style="color:var(--accent)">■</span> now</div>`;
+  };
+
+  const saveRules = async () => {
+    const r = {};
+    $$('[data-rule]').forEach(x => r[x.dataset.rule] = x.checked);
+    r.down_kbs = Math.round(parseFloat($('#dl-dl').value || 0) * 1024); r.up_kbs = Math.round(parseFloat($('#dl-ul').value || 0) * 1024);
+    r.min_free_gb = parseInt($('#dl-free').value || 0, 10);
+    try { await api('api/downloads/settings', {method: 'POST', body: r}); toast('saved'); load(); } catch (e) { fail(e); }
+  };
+  const addTorrent = async (body) => {
+    body.folder = $('#dl-dest').value;
+    try { const r = await api('api/downloads/add', {method: 'POST', body}); toast(r.duplicate ? 'already in the list' : 'added' + (r.name ? ': ' + r.name : '')); $('#dl-link').value = ''; load(); }
+    catch (e) { fail(e); }
+  };
+  const addFile = f => {
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => addTorrent({torrent: String(rd.result).split(',')[1]});
+    rd.readAsDataURL(f);
+  };
+  const act = async (ids, op) => {
+    if (op === 'delete' && !confirm('Remove this download and delete its files?')) return;
+    try { await api('api/downloads/action', {method: 'POST', body: {ids, op}}); load(); } catch (e) { fail(e); }
+  };
+  const wire = () => {
+    $('#dl-add').onclick = () => { const l = $('#dl-link').value.trim(); if (!l) return toast('paste a magnet link first', true); addTorrent({link: l}); };
+    $('#dl-link').onkeydown = e => { if (e.key === 'Enter') $('#dl-add').click(); };
+    $('#dl-file-btn').onclick = () => $('#dl-file').click();
+    $('#dl-file').onchange = e => { addFile(e.target.files[0]); e.target.value = ''; };
+    $('#dl-list').onclick = e => { const b = e.target.closest('[data-op]'); if (b) act([+b.dataset.id], b.dataset.op); };
+    $('#dl-rules').onclick = e => {
+      const l = e.target.closest('.tr-rule'); if (!l) return; e.preventDefault();
+      const cb = l.querySelector('input'); cb.checked = !cb.checked; l.querySelector('.tr-sw').classList.toggle('on', cb.checked); saveRules();
+    };
+    $('#dl-rules').onchange = e => { if (e.target.matches('#dl-dl,#dl-ul,#dl-free')) saveRules(); };
+  };
+  $('#dl-pauseall').onclick = () => data && data.torrents && data.torrents.length && act(data.torrents.map(t => t.id), 'stop');
+  $('#dl-resumeall').onclick = () => data && data.torrents && data.torrents.length && act(data.torrents.map(t => t.id), 'start');
+  const pg = view();
+  pg.ondragover = e => e.preventDefault();
+  pg.ondrop = e => { e.preventDefault(); const f = [...e.dataTransfer.files].find(x => /\.torrent$/i.test(x.name)); if (f && $('#dl-dest')) addFile(f); };
+  const load = async () => {
+    clearTimeout(timer);
+    if (!$('#dl-body')) return;
+    try { data = await api('api/downloads'); draw(); } catch (e) { $('#dl-body').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    timer = setTimeout(load, 2000);
+  };
+  cleanup = () => { clearTimeout(timer); pg.ondragover = pg.ondrop = null; };
   load();
 }
 
