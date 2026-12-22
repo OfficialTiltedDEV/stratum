@@ -16,8 +16,10 @@ DIR=/opt/stratum-tv
 
 # The mouse pointer: a see-through cursor theme, because the kiosk draws a pointer of its own.
 hide_pointer() {
-  mkdir -p "$DIR/icons/stratum-blank/cursors" /etc/systemd/system/stratum-tv.service.d
-  python3 - "$DIR/icons/stratum-blank" <<'PY'
+  # cage ignores XCURSOR_THEME and always loads the theme called "default"
+  rm -rf "$DIR/icons"
+  mkdir -p "$DIR/icons/default/cursors" /etc/systemd/system/stratum-tv.service.d
+  python3 - "$DIR/icons/default" <<'PY'
 import os, struct, sys
 base = sys.argv[1]
 size = 24
@@ -27,10 +29,10 @@ for n in ("default", "left_ptr", "pointer", "hand2", "text", "xterm", "watch", "
     with open(os.path.join(base, "cursors", n), "wb") as f:
         f.write(head + img)
 with open(os.path.join(base, "index.theme"), "w") as f:
-    f.write("[Icon Theme]\nName=stratum-blank\n")
+    f.write("[Icon Theme]\nName=default\n")
 PY
   chmod -R a+rX "$DIR/icons"
-  printf '[Service]\nEnvironment=XCURSOR_PATH=%s/icons XCURSOR_THEME=stratum-blank XCURSOR_SIZE=24\n' "$DIR" \
+  printf '[Service]\nEnvironment=XCURSOR_PATH=%s/icons XCURSOR_THEME=default XCURSOR_SIZE=24\n' "$DIR" \
     > /etc/systemd/system/stratum-tv.service.d/pointer.conf
 }
 
