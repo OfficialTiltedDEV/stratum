@@ -10,7 +10,13 @@
 #   sudo stratum update   gets the newest Stratum TV program
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh setup-tv.sh"; exit 1; }
-RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main}
+newest() {  # address of the newest commit: GitHub may serve an old copy of "main" for 5 minutes
+  R=https://raw.githubusercontent.com/OfficialTiltedDEV/stratum
+  C=$(curl -fsSL --connect-timeout 10 --max-time 20 -H "Accept: application/vnd.github.sha" \
+    https://api.github.com/repos/OfficialTiltedDEV/stratum/commits/main 2>/dev/null || true)
+  case "$C" in *[!0-9a-f]*|"") echo "$R/main" ;; *) echo "$R/$C" ;; esac
+}
+RAW=${STRATUM_RAW:-$(newest)}
 USER_TV=stratumtv
 DIR=/opt/stratum-tv
 
@@ -43,7 +49,12 @@ add_command() {
   cat > "$BIN.new" <<'CMD'
 #!/bin/sh
 # Stratum TV command (this Raspberry Pi is a TV player)
-RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main}
+newest() {  # address of the newest commit: GitHub may serve an old copy of "main" for 5 minutes
+  R=https://raw.githubusercontent.com/OfficialTiltedDEV/stratum
+  C=$(curl -fsSL --connect-timeout 10 --max-time 20 -H "Accept: application/vnd.github.sha" \
+    https://api.github.com/repos/OfficialTiltedDEV/stratum/commits/main 2>/dev/null || true)
+  case "$C" in *[!0-9a-f]*|"") echo "$R/main" ;; *) echo "$R/$C" ;; esac
+}
 case "$1" in
   update|remote|remove|logs) ;;
   *) echo "Stratum TV on this Raspberry Pi:"
@@ -58,6 +69,8 @@ esac
 T=$(mktemp) || exit 1
 trap 'rm -f "$T"' EXIT
 if [ "$1" = "update" ]; then  # always run the newest installer
+  RAW=${STRATUM_RAW:-$(newest)}
+  export STRATUM_RAW="$RAW"
   curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/setup-tv.sh" -o "$T" ||
     { echo "Couldn't download the update. Is the Pi online?"; exit 1; }
 else

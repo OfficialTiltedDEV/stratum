@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.18.3"  # same number as the server release
+VERSION = "2.18.4"  # same number as the server release
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-mpv.sock")
 
