@@ -197,6 +197,15 @@ systemctl restart stratum-fans.service >/dev/null 2>&1 || true
 systemctl restart stratum-lights.service >/dev/null 2>&1 || true
 systemctl restart stratum-watch.service >/dev/null 2>&1 || true
 systemctl restart stratum
+# The Downloads tab (2.14.0) was removed again: if it was set up, take Transmission away too (files are kept)
+if [ -f /etc/systemd/system/transmission-daemon.service.d/stratum.conf ]; then
+  echo "Removing the Downloads feature (Transmission); downloaded files are kept"
+  systemctl disable --now transmission-daemon >/dev/null 2>&1 || true
+  rm -rf /etc/systemd/system/transmission-daemon.service.d/stratum.conf /var/lib/stratum/transmission \
+         /var/lib/stratum/transmission-rpc.json /var/lib/stratum/downloads-state.json
+  systemctl daemon-reload
+  command -v apt-get >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get remove -y -q transmission-daemon >/dev/null 2>&1 || true
+fi
 # check the disks now, so a fix to disk health shows right away instead of within 30 minutes
 systemctl start --no-block stratum-collect.service >/dev/null 2>&1 || true
 systemctl start --no-block stratum-collect.service
