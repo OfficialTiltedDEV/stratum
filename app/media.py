@@ -238,6 +238,53 @@ transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES
 HW = {"checked": False, "vaapi": None, "nvenc": False, "status": "not checked yet"}
 
 
+def _nvidia_cards():
+    """NVIDIA cards with their CUDA generation (compute capability), in the same order CUDA uses
+    (we set CUDA_DEVICE_ORDER=PCI_BUS_ID so ffmpeg's numbers match nvidia-smi's)."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    for fields in ("index,name,compute_cap", "index,name"):
+        try:
+            r = subprocess.run([exe, "--query-gpu=" + fields, "--format=csv,noheader"], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if r.returncode == 0:
+            break
+    else:
+        return []
+    out = []
+    for line in r.stdout.strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        try:
+            cc = float(parts[2]) if len(parts) > 2 else None
+        except ValueError:
+            cc = None
+        name = parts[1].replace("NVIDIA ", "")
+        if cc is None:  # older driver: guess the generation from the name
+            n = name.upper()
+            cc = 5.2 if any(f"GTX {m}" in n for m in ("750", "950", "960", "970", "980")) or "TITAN X" in n else 6.0
+        out.append({"index": int(parts[0]), "name": name, "cc": cc})
+    return out
+
+
+_rr = {"n": 0}
+
+
+def nvidia_device(info):
+    """Which card converts this film: HEVC/10-bit/VP9/AV1 sources need a card that can decode them
+    (Pascal, GTX 10xx, or newer: compute capability 6+); plain H.264 takes turns between all cards."""
+    cards = HW.get("nv_cards") or []
+    if len(cards) < 2:
+        return None
+    best = max(cards, key=lambda c: c["cc"])
+    vc, pf = (info or {}).get("vcodec") or "", (info or {}).get("pix_fmt") or ""
+    if vc in ("hevc", "h265", "vp9", "av1") or "10" in pf or "12" in pf:
+        return best["index"]
+    _rr["n"] += 1
+    return cards[_rr["n"] % len(cards)]["index"]
+
+
 def _has_nvidia_card():
     for v in glob.glob("/sys/bus/pci/devices/*/vendor"):
         try:
@@ -262,8 +309,15 @@ def detect_hw():
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
             if r.returncode == 0:
-                HW.update(checked=True, vaapi=None, nvenc=True,
-                          status="active: NVIDIA graphics card (decoding and H.264 encoding on the card)")
+                os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"  # card numbers as in nvidia-smi
+                cards = _nvidia_cards()
+                HW.update(checked=True, vaapi=None, nvenc=True, nv_cards=cards)
+                if len(cards) > 1:
+                    best = max(cards, key=lambda c: c["cc"])
+                    HW["status"] = (f"active: {len(cards)} NVIDIA cards ({', '.join(c['name'] for c in cards)}); "
+                                    f"4K/HEVC films on the {best['name']}, H.264 films shared between them")
+                else:
+                    HW["status"] = "active: NVIDIA graphics card (decoding and H.264 encoding on the card)"
                 return HW
             nv_err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -325,15 +379,18 @@ def transcode_command(path, k, start, info, hw=True):
     info = info or {}
     copy = info.get("vcodec") == "h264" and info.get("pix_fmt") in ("yuv420p", "yuvj420p")
     use_hw = bool(hw and not copy and (HW.get("nvenc") or HW.get("vaapi")))
+    gpu = nvidia_device(info) if use_hw and HW.get("nvenc") else None
     if use_hw and HW.get("nvenc"):
-        cmd[5:5] = ["-hwaccel", "cuda"]  # decode on the card (falls back to the CPU by itself if it can't)
+        cmd[5:5] = ["-hwaccel", "cuda"] + (["-hwaccel_device", str(gpu)] if gpu is not None else [])
+        # decode on the card (falls back to the CPU by itself if it can't)
     elif use_hw:
         cmd[5:5] = ["-vaapi_device", HW["vaapi"]]  # before the input
     cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
     if copy:
         cmd += ["-c:v", "copy"]  # only the container changes: very cheap
     elif use_hw and HW.get("nvenc"):
-        cmd += ["-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p4",
+        cmd += ["-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", "h264_nvenc"] + \
+               (["-gpu", str(gpu)] if gpu is not None else []) + ["-preset", "p4",
                 "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high", "-g", "50", "-bf", "0"]
     elif use_hw:
         # decode on the CPU, scale, then encode on the GPU's video engine
