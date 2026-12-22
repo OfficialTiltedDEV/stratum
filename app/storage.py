@@ -157,6 +157,16 @@ def _fstab_add(uuid, mountpoint, fstype, options):
         f.write(line)
 
 
+def _fstab_uuid(mountpoint):
+    """The UUID that /etc/fstab already attaches at this mount point, or None if it isn't listed."""
+    with open(FSTAB) as f:
+        for l in f:
+            p = l.split()
+            if l.strip() and not l.lstrip().startswith("#") and len(p) > 1 and p[1] == mountpoint:
+                return p[0][5:] if p[0].startswith("UUID=") else p[0]
+    return None
+
+
 def _fstab_remove(mountpoint):
     with open(FSTAB) as f:
         lines = f.readlines()
@@ -183,13 +193,19 @@ def _config_edit(data_dir, fn):
 
 
 def _add_share(data_dir, name, path, media):
+    added = []
+
     def edit(cfg):
+        if any(os.path.realpath(s.get("path", "")) == os.path.realpath(path) for s in cfg.get("shares", [])):
+            return  # already shared (a disk attached again): keep the share as it is
+        added.append(True)
         names = {s["name"].lower() for s in cfg.get("shares", [])}
         n, i = name, 2
         while n.lower() in names:
             n, i = f"{name} {i}", i + 1
         cfg.setdefault("shares", []).append({"name": n, "path": path, "readonly": False, "media": bool(media), "allow": []})
     _config_edit(data_dir, edit)
+    return bool(added)
 
 
 def _remove_shares_under(data_dir, mountpoint):
@@ -294,11 +310,21 @@ def _mount_and_share(uuid, part, fstype, name, media, data_dir, log, fresh):
         opts += f",uid={uid},gid={gid},umask=002"
     elif fstype in ("exfat", "vfat"):
         opts += f",uid={uid},gid={gid},umask=002"
-    _fstab_add(uuid, mnt, mtype, opts)
+    known = _fstab_uuid(mnt)
+    again = known is not None and known.lower() == str(uuid).lower()
+    if known is not None and not again:
+        raise RuntimeError(f"The name '{name}' is already used by another disk ({mnt}). "
+                           "Choose a different name, or detach that disk first. Nothing was changed.")
+    if again:
+        log.append("This disk was attached before (it is already listed for start-up): attaching it again")
+    else:
+        _fstab_add(uuid, mnt, mtype, opts)
     try:
-        _must(["mount", mnt])
+        if not os.path.ismount(mnt):
+            _must(["mount", mnt])
     except RuntimeError:
-        _fstab_remove(mnt)
+        if not again:
+            _fstab_remove(mnt)
         raise
     if fstype.startswith("ext") or fstype in ("xfs", "btrfs"):
         os.chown(mnt, uid, gid)
@@ -312,8 +338,10 @@ def _mount_and_share(uuid, part, fstype, name, media, data_dir, log, fresh):
         if os.path.isdir(lf):
             os.chmod(lf, 0o700)
     log.append(f"Mounted at {mnt}; it will be attached automatically at every start-up")
-    _add_share(data_dir, name, mnt, media)
-    log.append(f"Added the share '{name}'" + (" (media: appears in Videos, Music and Photos)" if media else ""))
+    if _add_share(data_dir, name, mnt, media):
+        log.append(f"Added the share '{name}'" + (" (media: appears in Videos, Music and Photos)" if media else ""))
+    else:
+        log.append(f"Its share was already there: your files are back where they were")
     refresh_sharing(data_dir, log)
 
 
