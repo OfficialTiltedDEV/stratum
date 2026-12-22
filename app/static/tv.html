@@ -13,14 +13,18 @@
 <div id="backdrop"><img id="bd-img" alt=""></div>
 <header class="bar">
   <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>STRATUM <b>TV</b></div>
+  <nav class="tabs" id="tabs"><span data-tab="films">Films</span><span data-tab="overview">Overview</span><span data-tab="files">Files</span></nav>
   <div class="stats" id="stats"></div>
   <div class="clock"><b id="clock">--:--</b><span id="date"></span></div>
 </header>
-<main id="home">
+<main id="films" class="page">
   <section class="hero" id="hero"></section>
   <div class="rows" id="rows"><div class="hint">Loading your films…</div></div>
 </main>
+<main id="overview" class="page" hidden><div class="ov" id="ov"><div class="hint">Loading…</div></div></main>
+<main id="files" class="page" hidden><div class="fm"><div class="fm-path" id="fm-path"></div><div class="fm-list" id="fm-list"></div></div></main>
 <div id="detail" hidden></div>
+<div id="viewer" hidden><img id="vw-img" alt=""><div class="vw-cap" id="vw-cap"></div></div>
 <div id="saver" hidden><img id="sv-a" alt=""><img id="sv-b" alt=""><div class="sv-text"><b id="sv-clock"></b><span id="sv-date"></span><div id="sv-stats"></div></div></div>
 <div id="toast" hidden></div>
 <script src="static/tv.js"></script>

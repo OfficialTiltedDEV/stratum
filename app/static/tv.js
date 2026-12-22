@@ -93,10 +93,140 @@
     catch (e) { toast(e.message); }
   };
 
+  // ---------------------------------------------------------------- tabs
+  const TABS = ['films', 'overview', 'files'];
+  let tab = 'films', zone = 'content';
+  const drawTabs = () => {
+    document.querySelectorAll('#tabs span').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
+    $('#tabs').classList.toggle('focus', zone === 'tabs');
+    TABS.forEach(t => { $('#' + t).hidden = t !== tab; });
+    document.body.classList.toggle('no-bd', tab !== 'films');
+  };
+  const showTab = t => {
+    tab = t; drawTabs();
+    if (t === 'overview') drawOverview();
+    if (t === 'files' && !fm.loaded) fmLoad('', '');
+  };
+
+  // ---------------------------------------------------------------- advanced overview
+  const fmtB = b => { b = b || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i]; };
+  const rate = b => fmtB(b) + '/s';
+  const col = p => p >= 90 ? 'var(--bad)' : p >= 75 ? 'var(--warn)' : 'var(--accent)';
+  const ring = (pct, color) => { const r = 42, c = 2 * Math.PI * r; return `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="9"/>
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${c * Math.min(pct, 100) / 100} ${c}" transform="rotate(-90 50 50)"/>
+    <text x="50" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">${Math.round(pct)}%</text></svg>`; };
+  const line = (series, max) => {
+    const W = 600, H = 120, m = max || Math.max(1, ...series.flatMap(s => s.data));
+    const path = d => d.map((v, i) => `${(i / Math.max(d.length - 1, 1) * W).toFixed(1)},${(H - v / m * (H - 8)).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${[0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="rgba(255,255,255,.06)"/>`).join('')}
+      ${series.map(s => `<polyline fill="none" stroke="${s.color}" stroke-width="2.4" vector-effect="non-scaling-stroke" points="${path(s.data)}"/>`).join('')}</svg>`;
+  };
+  const drawOverview = () => {
+    const s = stats; if (!s || tab !== 'overview') return;
+    const h = s.host || {}, cpu = s.cpu || {}, mem = s.memory || {}, hist = s.history || {}, e = s.energy, g = (s.gpus || [])[0];
+    const pkg = (s.temperatures || []).find(x => /package|tctl|tdie/i.test(x.label));
+    const net = (s.network || []).reduce((a, n) => ({rx: a.rx + n.rx_rate, tx: a.tx + n.tx_rate}), {rx: 0, tx: 0});
+    const up = h.uptime_seconds || 0, upStr = up > 86400 ? Math.floor(up / 86400) + ' d ' + Math.floor(up % 86400 / 3600) + ' h' : Math.floor(up / 3600) + ' h ' + Math.floor(up % 3600 / 60) + ' m';
+    const vols = (s.shares || []).filter(x => !x.missing).map(x => ({n: x.name, p: x.percent, f: x.free, t: x.total}));
+    const al = s.alerts || [];
+    const prices = (e && e.prices_today) || [], pmax = Math.max(...prices.filter(x => x != null), 0.01);
+    $('#ov').innerHTML = `
+      <div class="card2 c3"><h3>Processor <span>${cpu.per_core ? cpu.per_core.length : ''} threads</span></h3>
+        <div class="ring">${ring(cpu.percent || 0, col(cpu.percent || 0))}<div class="kv"><span>load</span><b>${(cpu.load || []).map(x => x.toFixed(2)).join(' ')}</b>
+          <span>temp</span><b>${pkg ? pkg.celsius.toFixed(0) + '°C' : '—'}</b><span>power</span><b>${cpu.power_w != null ? cpu.power_w.toFixed(0) + ' W' : '—'}</b></div></div>
+        <div class="cores">${(cpu.per_core || []).map(v => `<i style="height:${Math.max(v, 3)}%;background:${col(v)}"></i>`).join('')}</div></div>
+      <div class="card2 c3"><h3>Memory <span>${fmtB(mem.total)}</span></h3>
+        <div class="ring">${ring(mem.percent || 0, col(mem.percent || 0))}<div class="kv"><span>used</span><b>${fmtB(mem.used)}</b><span>free</span><b>${fmtB(mem.available)}</b>
+          <span>swap</span><b>${mem.swap_total ? fmtB(mem.swap_used) : 'off'}</b></div></div></div>
+      <div class="card2 c3"><h3>Network <span>${esc((s.network || [])[0] ? s.network[0].iface : '')}</span></h3>
+        <div class="kv" style="margin-bottom:.5vw"><span style="color:var(--accent)">↓ down</span><b>${rate(net.rx)}</b><span style="color:var(--warn)">↑ up</span><b>${rate(net.tx)}</b></div>
+        <div class="chart">${line([{data: hist.rx || [], color: 'var(--accent)'}, {data: hist.tx || [], color: 'var(--warn)'}])}</div></div>
+      <div class="card2 c3"><h3>${g ? 'Graphics card' : 'Host'} <span>${g ? esc(g.name) : ''}</span></h3>
+        ${g ? `<div class="big">${g.temp != null ? g.temp.toFixed(0) : '—'}<small>°C</small></div><div class="kv" style="margin-top:.6vw"><span>power</span><b>${g.power_estimated ? '≈' : ''}${g.power != null ? g.power.toFixed(0) : '—'} W</b>
+          <span>load</span><b>${g.load != null ? g.load.toFixed(0) + '%' : '—'}</b><span>video engine</span><b>${g.encoder != null ? Math.max(g.encoder, g.decoder || 0).toFixed(0) + '%' : '—'}</b></div>`
+          : `<div class="kv"><span>host</span><b>${esc(h.hostname)}</b><span>os</span><b>${esc(h.os)}</b><span>up</span><b>${upStr}</b></div>`}</div>
+      <div class="card2 c8"><h3>CPU &amp; memory · last 2 minutes <span><span style="color:var(--accent)">■</span> cpu <span style="color:var(--ok)">■</span> memory</span></h3>
+        <div class="chart">${line([{data: hist.cpu || [], color: 'var(--accent)'}, {data: hist.mem || [], color: 'var(--ok)'}], 100)}</div></div>
+      <div class="card2 c4"><h3>Power &amp; cost <span>${e ? esc(e.currency || '') : ''}</span></h3>
+        ${e ? `<div class="big">${Math.round(e.watts)}<small>W</small></div><div class="kv" style="margin-top:.5vw"><span>today</span><b>${(e.today.cost || 0).toFixed(2)} kr</b>
+          <span>this month</span><b>${((e.month || {}).cost || 0).toFixed(0)} kr</b><span>price now</span><b>${e.price_now != null ? e.price_now.toFixed(2) + ' kr/kWh' : '—'}</b></div>
+          <div class="prices">${prices.map((p, i) => `<i style="height:${p == null ? 5 : Math.max(p / pmax * 100, 5)}%;background:${i === e.hour_now ? 'var(--accent)' : 'var(--line)'}"></i>`).join('')}</div>` : '<div class="sub">not measured</div>'}</div>
+      <div class="card2 c4"><h3>Storage <span>${vols.length} shares</span></h3><div class="bars">${vols.slice(0, 5).map(v => `<div class="b"><div><span>${esc(v.n)}</span><span>${fmtB(v.f)} free · ${Math.round(v.p)}%</span></div>
+        <div class="meter"><i style="width:${v.p}%;background:${col(v.p)}"></i></div></div>`).join('')}</div></div>
+      <div class="card2 c4"><h3>Disk health <span>${(s.disk_health || []).length} disks</span></h3><div class="list">${(s.disk_health || []).map(d => `<div><span>${esc(d.model)}</span>
+        <b style="color:${d.status === 'ok' ? 'var(--ok)' : d.status === 'fail' ? 'var(--bad)' : 'var(--warn)'}">${d.life_left != null ? d.life_left + '%' : d.status}${d.temp != null ? ' · ' + d.temp + '°' : ''}</b></div>`).join('') || '<div class="sub">waiting for the first check</div>'}</div></div>
+      <div class="card2 c4"><h3>System <span>up ${upStr}</span></h3>
+        ${al.length ? al.slice(0, 3).map(a => `<div class="alertline ${a.severity === 'crit' ? 'crit' : ''}">⚠ ${esc(a.title)}</div>`).join('') : '<div class="alertline" style="color:var(--ok)">✓ all systems normal</div>'}
+        <div style="margin-top:.7vw">${(s.services || []).map(v => `<span class="pill ${v.state === 'active' ? 'good' : v.state === 'failed' ? 'bad' : ''}">${esc(v.name)}</span>`).join('')}</div>
+        <div class="kv" style="margin-top:.6vw">${s.devices ? `<span>devices online</span><b>${s.devices.online}</b>` : ''}${(s.fans || []).slice(0, 2).map(f => `<span>${esc(f.label)}</span><b>${f.rpm} rpm</b>`).join('')}
+          ${s.updates && s.updates.pending ? `<span>updates</span><b>${s.updates.pending} waiting</b>` : ''}${(s.now || []).slice(0, 2).map(n => `<span>▶ ${esc((n.device || '').split(' · ')[0])}</span><b>${esc(n.name.replace(/\.[^.]+$/, ''))}</b>`).join('')}</div></div>`;
+  };
+
+  // ---------------------------------------------------------------- file manager (read-only)
+  const fm = {share: '', path: '', entries: [], focus: 0, loaded: false};
+  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const ICON = {dir: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    video: svg('<rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/>'),
+    audio: svg('<circle cx="7" cy="17" r="3"/><circle cx="18" cy="15" r="3"/><path d="M10 17V5l11-2v12"/>'),
+    image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>'),
+    file: svg('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'),
+    drive: svg('<rect x="3" y="12" width="18" height="8" rx="2"/><path d="M5 12 7 4h10l2 8M7 16h.01"/>')};
+  const fmLoad = async (share, path, focusName) => {
+    try {
+      const d = await api('api/tv/files?' + new URLSearchParams({share, path}));
+      fm.share = share; fm.path = d.path || ''; fm.loaded = true;
+      fm.entries = share ? d.entries : d.shares.map(x => ({name: x.name, dir: true, share: true, size: x.total - x.free, free: x.free}));
+      fm.focus = Math.max(0, focusName ? fm.entries.findIndex(x => x.name === focusName) : 0);
+      fmDraw();
+    } catch (e) { toast(e.message); }
+  };
+  const fmDraw = () => {
+    $('#fm-path').innerHTML = fm.share ? `shares / <b>${esc(fm.share)}</b>${fm.path ? ' / ' + esc(fm.path.split('/').join(' / ')) : ''}` : '<b>shares</b>';
+    $('#fm-list').innerHTML = `<div class="fm-inner">${fm.entries.map((x, i) => `<div class="fm-row ${i === fm.focus && tab === 'files' && zone === 'content' ? 'focus' : ''}">
+      <span class="ic">${x.share ? ICON.drive : ICON[x.dir ? 'dir' : x.kind] || ICON.file}</span><span class="nm">${esc(x.name)}</span>
+      <span class="sz">${x.share ? fmtB(x.free) + ' free' : x.dir ? '' : fmtB(x.size)}</span><span class="dt">${x.mtime ? new Date(x.mtime * 1000).toISOString().slice(0, 10) : ''}</span></div>`).join('') || '<div class="hint">Empty folder</div>'}</div>`;
+    const row = $('#fm-list .fm-row.focus');
+    if (row) { const box = $('#fm-list'), inner = $('.fm-inner'), y = row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2; inner.style.transform = `translateY(${-Math.max(0, Math.min(y, inner.scrollHeight - box.clientHeight))}px)`; }
+  };
+  const viewer = {list: [], i: 0};
+  const openViewer = (list, i) => {
+    viewer.list = list; viewer.i = i; mode = 'viewer'; $('#viewer').hidden = false; drawViewer();
+  };
+  const drawViewer = () => {
+    const x = viewer.list[viewer.i];
+    $('#vw-img').src = 'api/tv/raw?' + new URLSearchParams({share: fm.share, path: (fm.path ? fm.path + '/' : '') + x.name, tv: token});
+    $('#vw-cap').textContent = `${x.name} · ${viewer.i + 1} / ${viewer.list.length} · ← → next · back to close`;
+  };
+  const fmKey = k => {
+    if (k === 'up') { if (fm.focus === 0) { zone = 'tabs'; drawTabs(); } else fm.focus--; }
+    else if (k === 'down') fm.focus = Math.min(fm.entries.length - 1, fm.focus + 1);
+    else if (k === 'back' || k === 'left') {
+      if (!fm.share) { zone = 'tabs'; drawTabs(); }
+      else if (!fm.path) return fmLoad('', '', fm.share);
+      else { const parts = fm.path.split('/'); const name = parts.pop(); return fmLoad(fm.share, parts.join('/'), name); }
+    } else if (k === 'enter' || k === 'right') {
+      const x = fm.entries[fm.focus]; if (!x) return;
+      if (x.share) return fmLoad(x.name, '');
+      const rel = (fm.path ? fm.path + '/' : '') + x.name;
+      if (x.dir) return fmLoad(fm.share, rel);
+      if (k === 'right') return;
+      if (x.kind === 'video' || x.kind === 'audio') return play({share: fm.share, path: rel, title: x.name}, 0);
+      if (x.kind === 'image') { const pics = fm.entries.filter(e => e.kind === 'image'); return openViewer(pics, pics.indexOf(x)); }
+      return toast("This kind of file can't be opened on the TV");
+    }
+    fmDraw();
+  };
+
   // ---------------------------------------------------------------- keys (keyboard + TV remote)
   const onKey = k => {
     lastKey = Date.now();
     if (mode === 'saver') { stopSaver(); return; }
+    if (mode === 'viewer') {
+      if (k === 'left') viewer.i = (viewer.i - 1 + viewer.list.length) % viewer.list.length;
+      else if (k === 'right' || k === 'enter') viewer.i = (viewer.i + 1) % viewer.list.length;
+      else if (k === 'back' || k === 'up' || k === 'down') { mode = 'home'; $('#viewer').hidden = true; return; }
+      return drawViewer();
+    }
     if (mode === 'detail') {
       const btns = [...document.querySelectorAll('#detail .btn')];
       if (k === 'left') dfocus = Math.max(0, dfocus - 1);
@@ -109,13 +239,22 @@
       }
       return drawDetail();
     }
-    if (!rows.length) return;
-    if (k === 'up') fr = Math.max(0, fr - 1);
+    if (zone === 'tabs') {
+      const i = TABS.indexOf(tab);
+      if (k === 'left') showTab(TABS[Math.max(0, i - 1)]);
+      else if (k === 'right') showTab(TABS[Math.min(TABS.length - 1, i + 1)]);
+      else if (k === 'down' || k === 'enter') { zone = 'content'; drawTabs(); if (tab === 'films') focus(); if (tab === 'files') fmDraw(); }
+      return;
+    }
+    if (tab === 'overview') { if (k === 'up' || k === 'back') { zone = 'tabs'; drawTabs(); } return; }
+    if (tab === 'files') return fmKey(k);
+    if (!rows.length) { if (k === 'up') { zone = 'tabs'; drawTabs(); } return; }
+    if (k === 'up') { if (fr === 0) { zone = 'tabs'; drawTabs(); document.querySelectorAll('.card.focus').forEach(c => c.classList.remove('focus')); return; } fr--; }
     else if (k === 'down') fr = Math.min(rows.length - 1, fr + 1);
     else if (k === 'left') fc[fr] = Math.max(0, fc[fr] - 1);
     else if (k === 'right') fc[fr] = Math.min(rows[fr].items.length - 1, fc[fr] + 1);
     else if (k === 'enter') return cur() && openDetail(cur());
-    else if (k === 'back') { fr = 0; }
+    else if (k === 'back') { zone = 'tabs'; drawTabs(); return; }
     focus();
   };
   const KEYMAP = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', ' ': 'enter',
@@ -153,7 +292,7 @@
     return parts.join('');
   };
   const loadStats = async () => {
-    try { stats = await api('api/panel'); $('#stats').innerHTML = fmtStats(stats); if (mode === 'saver') $('#sv-stats').innerHTML = fmtStats(stats, true); } catch (e) {}
+    try { stats = await api('api/panel'); $('#stats').innerHTML = fmtStats(stats); if (mode === 'saver') $('#sv-stats').innerHTML = fmtStats(stats, true); drawOverview(); } catch (e) {}
     setTimeout(loadStats, 5000);
   };
   const tick = () => {
@@ -182,6 +321,7 @@
       renderRows();
     } catch (e) { $('#rows').innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
   };
+  drawTabs();
   tick(); setInterval(tick, 1000);
   loadStats(); loadLibrary();
   setInterval(() => { if (mode === 'home' && Date.now() - lastKey > 30000) loadLibrary(); }, 60000);  // new films, progress

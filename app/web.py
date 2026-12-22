@@ -135,6 +135,8 @@ ROUTES = {
     ("POST", "/api/tv/status"): ("tv_status", "public"),
     ("GET", "/api/tv/library"): ("tv_library", "public"),
     ("GET", "/api/tv/art"): ("tv_art", "public"),
+    ("GET", "/api/tv/files"): ("tv_files", "public"),
+    ("GET", "/api/tv/raw"): ("tv_raw", "public"),
     ("POST", "/api/tv/play"): ("tv_play", "public"),
     ("GET", "/api/tvs"): ("tvs_get", "user"),
     ("POST", "/api/tvs/play"): ("tvs_play", "user"),
@@ -899,6 +901,45 @@ class Handler(BaseHTTPRequestHandler):
         if not thumb:
             raise HttpError(404, "No picture")
         self._send_file(thumb, ctype="image/jpeg")
+
+    def tv_files(self):
+        """Read-only browsing for the TV's file manager (as the account the TV watches as)."""
+        tv = self._tv()
+        u = self._tv_user(tv)
+        name = self._arg("share", "", False)
+        if not name:
+            out = []
+            for sh in self.app.store.shares_for(u):
+                try:
+                    du = shutil.disk_usage(sh["path"])
+                    out.append({"name": sh["name"], "media": bool(sh.get("media")), "total": du.total, "free": du.free})
+                except OSError:
+                    pass
+            return self._json({"shares": out})
+        share = self.app.store.get_share(u, name)
+        if not share:
+            raise HttpError(404, "No such share")
+        path = files.resolve(share["path"], self._arg("path", "", False))
+        if not os.path.isdir(path):
+            raise HttpError(400, "That is not a folder")
+        self._json({"share": share["name"], "path": files.rel_of(share["path"], path), "entries": files.listdir(path)})
+
+    def tv_raw(self):
+        """Pictures for the TV's photo viewer (only pictures)."""
+        tv = self._tv()
+        u = self._tv_user(tv)
+        share = self.app.store.get_share(u, self._arg("share"))
+        if not share:
+            raise HttpError(404, "No such share")
+        path = files.resolve(share["path"], self._arg("path"))
+        if media.kind(path) != "image" or not os.path.isfile(path):
+            raise HttpError(400, "Only pictures")
+        if os.path.splitext(path)[1].lower() not in media.NATIVE_IMAGE_EXT:
+            thumb = media.thumbnail(path, "image", self.app.store.cache_dir)
+            if not thumb:
+                raise HttpError(415, "This picture format can't be shown")
+            return self._send_file(thumb, ctype="image/jpeg")
+        self._send_file(path)
 
     def tv_play(self):
         tv = self._tv()
