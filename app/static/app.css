@@ -369,3 +369,9 @@ nav.side a.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .theme-card b{font-size:14px}
 .theme-sw{display:flex;height:26px;border-radius:4px;overflow:hidden;border:1px solid rgba(127,127,127,.35)}
 .theme-sw i{flex:1}
+
+/* graphics card panel */
+.gpu-row{display:grid;grid-template-columns:1.4fr repeat(6,minmax(0,1fr));gap:16px;align-items:start}
+.gpu-row + .gpu-row{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.gpu-k{min-width:0}
+@media (max-width:900px){.gpu-row{grid-template-columns:repeat(2,minmax(0,1fr))}.gpu-row > :first-child{grid-column:1 / -1}}

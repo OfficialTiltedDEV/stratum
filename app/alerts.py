@@ -30,6 +30,7 @@ class Alerts:
         self.lock = threading.Lock()
         self.file = JsonFile(os.path.join(store.dir, "alerts.json"), lambda: {"active": {}, "history": []})
         self.hot_since = None
+        self.gpu_hot = {}
         self.fan_seen = {}   # fan id -> last time it was spinning
         self.fan_zero = {}   # fan id -> when it stopped
 
@@ -125,6 +126,20 @@ class Alerts:
                                     "Check the fans and that air can reach the PC.")
         else:
             self.hot_since = None
+
+        for g in (self.sampler.snapshot().get("gpus") or []) if self.sampler else []:
+            t = g.get("temp")
+            key = "gpu:hot:" + g["name"]
+            if t is not None and t >= 95:
+                found[key] = ("crit", f"Graphics card overheating: {g['name']}",
+                              f"The {g['name']} is at {t:.0f}°C. Check that its fan spins and that air can reach it.")
+            elif t is not None and t >= 87:
+                since = self.gpu_hot.setdefault(g["name"], time.time())
+                if time.time() - since >= 120:
+                    found[key] = ("warn", f"Graphics card running hot: {g['name']}",
+                                  f"The {g['name']} has been at {t:.0f}°C for over 2 minutes. Check its fan and the airflow.")
+            else:
+                self.gpu_hot.pop(g["name"], None)
 
         if self.devices and self.devices.enabled():
             for v in self.devices.unknown():

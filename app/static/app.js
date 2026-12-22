@@ -269,6 +269,7 @@ function viewDashboard() {
     ${panel('Processor', '<div id="d-cpu"></div>', {cls: 'c4', tag: '01'})}
     ${panel('Memory', '<div id="d-mem"></div>', {cls: 'c4', tag: '02'})}
     ${panel('Network', '<div id="d-net"></div>', {cls: 'c4', tag: '03'})}
+    <div class="c12" id="d-gpu-box" style="display:none">${panel('Graphics card', '<div id="d-gpu"></div>', {tag: '09'})}</div>
     ${panel('Storage volumes', '<div id="d-disks"></div>', {cls: 'c8', tag: '04'})}
     ${panel('Host', '<table class="kv" id="d-sys"></table>', {cls: 'c4', tag: '05'})}
     ${panel('Processes', '<div id="d-procs"></div>', {cls: 'c6', tag: '06', flush: true})}
@@ -282,6 +283,25 @@ function viewDashboard() {
   const render = s => {
     const h = s.host, m = s.memory;
     $('#d-sub').textContent = `${h.os} · kernel ${h.kernel} · ${h.arch} · up ${uptime(h.uptime_seconds)}`;
+    const gpus = s.gpus || [];
+    $('#d-gpu-box').style.display = gpus.length ? '' : 'none';
+    if (gpus.length) {
+      const tcol = t => t == null ? 'var(--text)' : t >= 85 ? 'var(--bad)' : t >= 75 ? 'var(--warn)' : 'var(--ok)';
+      const val = (label, big, unit, sub, color) => `<div class="gpu-k"><div class="sub">${label}</div>
+        <div class="big" style="font-size:26px${color ? ';color:' + color : ''}">${big}<small>${unit}</small></div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+      $('#d-gpu').innerHTML = gpus.map(g => `<div class="gpu-row">
+        <div class="gpu-k"><div class="sub">card</div><b style="font-size:16px">${esc(g.name)}</b>
+          <div class="sub">${g.clock != null ? g.clock.toFixed(0) + ' MHz' : ''}</div></div>
+        ${val('temperature', g.temp != null ? g.temp.toFixed(0) : '—', '°C', g.temp >= 85 ? 'hot' : g.temp >= 75 ? 'warm' : 'cool', tcol(g.temp))}
+        ${val('power', (g.power_estimated ? '≈' : '') + (g.power != null ? g.power.toFixed(0) : '—'), ' W',
+              g.power_estimated ? 'estimated: this card doesn\'t measure it' : g.limit ? 'of ' + g.limit.toFixed(0) + ' W max' : '')}
+        ${val('load', g.load != null ? g.load.toFixed(0) : '—', '%', '')}
+        ${val('video engine', g.encoder != null ? Math.max(g.encoder, g.decoder || 0).toFixed(0) : '—', g.encoder != null ? '%' : '',
+              (g.encoder || g.decoder) ? 'converting a video now' : g.encoder != null ? 'idle' : 'not reported')}
+        ${val('memory', g.mem_used != null ? (g.mem_used / 1024).toFixed(1) : '—', g.mem_total ? ' / ' + (g.mem_total / 1024).toFixed(0) + ' GB' : '', '')}
+        ${val('fan', g.fan != null ? g.fan.toFixed(0) : '—', g.fan != null ? '%' : '', g.fan == null ? 'not reported' : '')}
+      </div>`).join('');
+    }
     $('#d-cpu').innerHTML = `<div class="row"><div class="big" style="color:${col(s.cpu.percent)}">${s.cpu.percent.toFixed(1)}<small>%</small></div>
       <div class="sub" style="text-align:right">${esc(h.cpu_model)}</div></div>
       <div class="cores">${s.cpu.per_core.map((p, i) => `<div class="core" title="core ${i}: ${p}%"><i style="height:${p}%;background:${col(p)}"></i><span>${i}</span></div>`).join('')}</div>
@@ -404,7 +424,7 @@ function viewDashboard() {
        style="flex:1;height:${p == null ? 4 : Math.max(p / max * 100, 4)}%;background:${h === e.hour_now ? 'var(--accent)' : p == null ? 'var(--line)' : 'var(--line2)'};border-radius:2px 2px 0 0"></div>`).join('');
     $('#d-energy').innerHTML = `<div class="grid" style="gap:16px">
       <div class="c3"><div class="sub">power now</div><div class="big">${e.watts.toFixed(0)}<small> W</small></div>
-        <div class="sub">${e.measured ? 'measured CPU + rest of PC' : 'estimate (set in Administration)'}</div></div>
+        <div class="sub">${e.measured ? (e.gpu_watts ? `measured CPU + graphics card (${e.gpu_watts.toFixed(0)} W) + rest of PC` : 'measured CPU + rest of PC') : 'estimate (set in Administration)'}</div></div>
       <div class="c3"><div class="sub">price now</div><div class="big" style="font-size:26px">${e.price_now == null ? '—' : e.price_now.toFixed(2)}<small> ${esc(cur)}/kWh</small></div>
         <div class="sub">${e.area === 'fixed' ? 'fixed price' : 'spot price, area ' + esc(e.area)}${e.price_error ? ' · <span style="color:var(--warn)">' + esc(e.price_error) + '</span>' : ''}</div></div>
       <div class="c3"><div class="sub">today</div><div class="big" style="font-size:26px">${money(e.today.cost, cur)}</div>

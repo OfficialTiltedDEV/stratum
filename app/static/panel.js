@@ -197,7 +197,9 @@ function render(s) {
   const tempRows = s.temperatures.slice(0, 6).map(x => `<div class="it"><span>${esc(x.label)}</span>
      <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('');
   const split = h => h.split(/(?=<div class="it">)/).filter(x => x.trim());
-  let rows = [...split(raid), ...split(disks), ...split(fanRows), ...split(tempRows)];
+  const gpuRows = (s.gpus || []).map(g => `<div class="it"><span class="led ${g.temp >= 85 ? 'bad' : g.temp >= 75 ? 'warn' : ''}"></span>
+     <span>${esc(g.name)}</span><b>${g.temp != null ? g.temp.toFixed(0) + '°C' : '—'} · ${g.power_estimated ? '≈' : ''}${g.power != null ? g.power.toFixed(0) : '—'} W</b></div>`).join('');
+  let rows = [...split(raid), ...split(gpuRows), ...split(disks), ...split(fanRows), ...split(tempRows)];
   const isBad = r => /led (bad|warn)/.test(r) || /var\(--(bad|warn)\)/.test(r);
   rows = [...rows.filter(isBad), ...rows.filter(r => !isBad(r))];
   pageList($('#temps'), rows, '<div class="none">no sensors</div>');

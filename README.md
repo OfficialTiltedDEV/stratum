@@ -68,6 +68,9 @@ If your server was installed before the `update` command existed, run this once 
   disk, disk almost full, CPU overheating, stopped service, degraded RAID, restart needed) on the
   dashboard, the tablet, and as push notifications on your phone. Admins can dismiss an alert with its **×**: it stays
   hidden (and stops phone reminders) until it changes, gets worse or clears, and can be shown again.
+- **Graphics card**: temperature, power, load, video engine use, memory and fan of NVIDIA cards
+  (after `sudo stratum nvidia`), on the dashboard and the tablet; its power is added to the electricity
+  cost (estimated from the load on cards that don't measure it); alerts when it runs hot.
 - **Hardware video encoding**: uses an NVIDIA graphics card (decoding and encoding on the card, so
   4K HEVC/10-bit films are easy) or Intel Quick Sync (VA-API) for live conversion, and falls back to
   the CPU automatically. For NVIDIA, install the driver once with `sudo stratum nvidia`.

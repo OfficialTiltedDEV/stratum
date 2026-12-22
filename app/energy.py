@@ -120,10 +120,12 @@ class Energy:
     # ------------------------------------------------------------- metering
     def current_watts(self):
         s = self.settings()
-        cpu = self.sampler.snapshot().get("power_w") if self.sampler else None
+        snap = self.sampler.snapshot() if self.sampler else {}
+        cpu = snap.get("power_w")
+        gpu = sum(g.get("power") or 0 for g in snap.get("gpus") or [])  # graphics card(s), not in the CPU figure
         if cpu is None:
-            return s["fallback_watts"], False
-        return cpu + s["other_watts"], True
+            return s["fallback_watts"] + gpu, False
+        return cpu + gpu + s["other_watts"], True
 
     def tick(self, seconds):
         watts, measured = self.current_watts()
@@ -215,7 +217,8 @@ class Energy:
             p = self.price_at(day0 + h * 3600 + 1800)
             prices_today.append(None if p is None else round(p, 4))
         return {
-            "watts": round(watts, 1), "measured": measured, "area": s["area"], "currency": s["currency"],
+            "watts": round(watts, 1), "measured": measured,
+            "gpu_watts": round(sum(g.get("power") or 0 for g in (self.sampler.snapshot().get("gpus") or [])), 1) if self.sampler else 0, "area": s["area"], "currency": s["currency"],
             "price_now": self.price_at(time.time()), "price_error": self.price_error,
             "today": today, "yesterday": yest,
             "month": {"kwh": month_kwh, "cost": month_cost,

@@ -18,6 +18,56 @@ SKIP_FS = {
 
 RAPL = "/sys/class/powercap/intel-rapl:0"
 
+# NVIDIA graphics cards report through nvidia-smi (installed with the driver: sudo stratum nvidia)
+GPU_FIELDS = ("name", "temperature.gpu", "power.draw", "power.limit", "utilization.gpu", "memory.used",
+              "memory.total", "fan.speed", "clocks.gr", "utilization.encoder", "utilization.decoder")
+_gpu_fields = list(GPU_FIELDS)
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None  # "[N/A]", "[Not Supported]"
+
+
+def nvidia_gpus():
+    """Temperature, power, load, memory and fan of each NVIDIA card. [] when there is none."""
+    global _gpu_fields
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    for _ in range(2):
+        try:
+            r = subprocess.run([exe, "--query-gpu=" + ",".join(_gpu_fields), "--format=csv,noheader,nounits"],
+                               capture_output=True, text=True, timeout=4)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if r.returncode == 0:
+            break
+        if "utilization.encoder" in _gpu_fields:  # older drivers don't know the video engine fields
+            _gpu_fields = [f for f in _gpu_fields if not f.startswith("utilization.e") and not f.startswith("utilization.d")]
+            continue
+        return []
+    else:
+        return []
+    out = []
+    for line in r.stdout.strip().splitlines():
+        v = dict(zip(_gpu_fields, [x.strip() for x in line.split(",")]))
+        g = {"name": v.get("name", "GPU").replace("NVIDIA ", ""), "temp": _num(v.get("temperature.gpu")),
+             "power": _num(v.get("power.draw")), "limit": _num(v.get("power.limit")), "load": _num(v.get("utilization.gpu")),
+             "mem_used": _num(v.get("memory.used")), "mem_total": _num(v.get("memory.total")), "fan": _num(v.get("fan.speed")),
+             "clock": _num(v.get("clocks.gr")), "encoder": _num(v.get("utilization.encoder")),
+             "decoder": _num(v.get("utilization.decoder")), "power_estimated": False}
+        if g["power"] is None:
+            # Many smaller cards (e.g. GTX 1050 without a power connector) don't measure their power:
+            # estimate from the load, between a typical idle draw and the card's limit.
+            top = g["limit"] or 75.0
+            g["power"] = round(5 + (g["load"] or 0) / 100 * (top - 5), 1)
+            g["power_estimated"] = True
+        out.append(g)
+    return out
+
 
 def read(path, default=""):
     try:
@@ -39,6 +89,8 @@ class Sampler:
         self.net_rates = {}
         self.hist = {"cpu": [], "mem": [], "rx": [], "tx": [], "power": []}
         self.power_w = None
+        self.gpus = []
+        self._ticks = 0
         self._rapl_max = int(read(RAPL + "/max_energy_range_uj", "0").strip() or 0)
         e = self._energy()
         self._prev_energy = (e, time.monotonic()) if e is not None else None
@@ -123,6 +175,11 @@ class Sampler:
             time.sleep(self.interval)
             try:
                 self._tick()
+                if self._ticks % 3 == 0:  # graphics card every ~6 s: nvidia-smi takes a moment
+                    gpus = nvidia_gpus()
+                    with self.lock:
+                        self.gpus = gpus
+                self._ticks += 1
             except Exception as e:
                 print("sampler error:", e, flush=True)
 
@@ -133,6 +190,7 @@ class Sampler:
                 "per_core": list(self.per_core),
                 "net_rates": dict(self.net_rates),
                 "power_w": self.power_w,
+                "gpus": [dict(g) for g in self.gpus],
                 "history": {k: list(v) for k, v in self.hist.items()},
             }
 
@@ -315,6 +373,7 @@ def collect(sampler, units, shares):
         "network": [{"iface": k, "rx_rate": round(v[0]), "tx_rate": round(v[1])}
                     for k, v in sorted(s["net_rates"].items())],
         "temperatures": temperatures(),
+        "gpus": s["gpus"],
         "processes": {"count": count, "top": top},
         "services": services(units),
         "history": s["history"],
