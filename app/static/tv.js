@@ -260,16 +260,15 @@
   const KEYMAP = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', ' ': 'enter',
                   Escape: 'back', Backspace: 'back', BrowserBack: 'back'};
   document.addEventListener('keydown', e => { const k = KEYMAP[e.key]; if (k) { e.preventDefault(); onKey(k); } });
-  // the TV's remote arrives through the Pi's agent (HDMI-CEC) on this machine
+  // the TV's remote: the Pi's agent hears it (HDMI-CEC) and passes it on through the server
   (async () => {
     let last = -1;
     for (;;) {
       try {
-        const r = await fetch('http://127.0.0.1:8765/keys?after=' + last, {cache: 'no-store'});
-        const d = await r.json();
+        const d = await api('api/tv/keys?after=' + last);
         if (last >= 0) d.keys.forEach(x => onKey(x.key));
         last = d.last;
-      } catch (e) { await new Promise(r => setTimeout(r, 15000)); }
+      } catch (e) { await new Promise(r => setTimeout(r, 3000)); }
     }
   })();
 

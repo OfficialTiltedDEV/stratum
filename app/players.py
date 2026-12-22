@@ -39,6 +39,8 @@ class Players:
         self.casts = {}        # token -> {"share", "path", "abs", "name", "user", "expires", "tv"}
         self.status = {}       # tv id -> what its agent reported, plus "t"
         self.last_saved = {}
+        self.keys = {}         # tv id -> [(n, key), ...] remote presses for the TV page
+        self.key_n = 0
 
     # -------------------------------------------------------------- TVs and setup
     def _tvs(self):
@@ -131,6 +133,27 @@ class Players:
                 self.changed.wait(deadline - time.time())
             q = self.queues.get(tv_id) or []
             return q.pop(0) if q else None
+
+    def push_key(self, tv_id, key):
+        with self.changed:
+            self.key_n += 1
+            q = self.keys.setdefault(tv_id, [])
+            q.append((self.key_n, key))
+            del q[:-50]
+            self.changed.notify_all()
+
+    def keys_since(self, tv_id, after, wait=25):
+        """Remote presses newer than `after`; held until there is one. after < 0: only the current number."""
+        deadline = time.time() + wait
+        with self.changed:
+            if after < 0 or after > self.key_n:  # first call, or the server restarted
+                return [], self.key_n
+            while True:
+                new = [{"n": n, "key": k} for n, k in self.keys.get(tv_id, []) if n > after]
+                left = deadline - time.time()
+                if new or left <= 0:
+                    return new, new[-1]["n"] if new else after
+                self.changed.wait(left)
 
     def new_cast(self, user, share, rel, abs_path, name, tv_id):
         token = secrets.token_urlsafe(24)

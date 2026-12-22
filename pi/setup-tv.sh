@@ -6,6 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh
 # It asks for your server's address and a setup code (Stratum -> Administration -> TV players -> Add TV).
 #   sudo sh setup-tv.sh remove      takes it away again
+#   sudo sh /opt/stratum-tv-setup.sh remote   checks the TV remote
 #   sudo sh /opt/stratum-tv-setup.sh update   gets the newest Stratum TV program
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh setup-tv.sh"; exit 1; }
@@ -29,6 +30,17 @@ if [ "$1" = "update" ]; then
   sleep 6
   if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV updated and running."
   else echo "3/3 Updated, but it hasn't started yet. Look at: sudo journalctl -u stratum-tv -n 50"; fi
+  exit 0
+fi
+
+if [ "$1" = "remote" ]; then
+  echo "--- HDMI ports"; grep -H . /sys/class/drm/card*-HDMI-A-*/status 2>/dev/null || true
+  echo "--- CEC devices"; ls -l /dev/cec* 2>&1 || true
+  echo "--- What Stratum TV said about the remote"
+  journalctl -u stratum-tv -b --no-pager -o cat | grep "TV remote" | tail -8 || true
+  echo "--- Press some buttons on the TV remote now (20 seconds)..."
+  timeout 20 journalctl -u stratum-tv -f -n 0 -o cat | grep --line-buffered "TV remote" || true
+  echo "--- Done"
   exit 0
 fi
 

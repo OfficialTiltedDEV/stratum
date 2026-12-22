@@ -11,8 +11,10 @@ TV's own remote.
     stratum-tv.py                                        (the service)
 """
 import http.server
+import glob
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -22,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.1"
+VERSION = "1.2"
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-mpv.sock")
 
@@ -187,9 +189,50 @@ def key_server(keys, player, port=8765):
     srv.serve_forever()
 
 
+class ServerKeys:
+    """Sends remote presses to the TV page through the Stratum server (new browsers don't let a page
+    read from a program on the same machine). Falls back to the local mailbox for an older server."""
+
+    def __init__(self, cfg, local):
+        self.cfg, self.local, self.q = cfg, local, queue.Queue(maxsize=50)
+        threading.Thread(target=self._send, daemon=True).start()
+
+    def push(self, key):
+        self.local.push(key)
+        try:
+            self.q.put_nowait(key)
+        except queue.Full:
+            pass
+
+    def _send(self):
+        while True:
+            key = self.q.get()
+            try:
+                call(self.cfg, "POST", "/api/tv/key", {"key": key}, timeout=5)
+            except Exception as e:
+                log("TV remote: couldn't pass on", key, "-", e)
+
+
+def cec_port():
+    """The CEC device of the HDMI port the TV is plugged into (a Pi 5 has two)."""
+    ports = sorted(glob.glob("/dev/cec*"))
+    for st in sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status")):
+        try:
+            with open(st) as f:
+                if f.read().strip() != "connected":
+                    continue
+            dev = "/dev/cec%d" % (int(st.split("-HDMI-A-")[1].split("/")[0]) - 1)
+        except (OSError, ValueError):
+            continue
+        if dev in ports:
+            return dev
+    return ports[0] if ports else None
+
+
 def cec_remote(player, keys=None):
     """The TV's own remote through HDMI-CEC (if the TV and cec-client support it)."""
     if not shutil.which("cec-client"):
+        log("TV remote: cec-client isn't installed (sudo apt install cec-utils)")
         return
     ui = keys
     ui_keys = {"up": "up", "down": "down", "left": "left", "right": "right", "select": "enter", "play": "enter",
@@ -200,11 +243,21 @@ def cec_remote(player, keys=None):
     while True:
         try:
             # -d 16: key presses are logged at debug level ("key pressed: right (4) ...")
-            p = subprocess.Popen(["cec-client", "-o", "Stratum TV", "-d", "16", "-t", "p"], stdin=subprocess.PIPE,
+            port = cec_port()
+            if not port:
+                log("TV remote: this Pi has no /dev/cec device")
+            p = subprocess.Popen(["cec-client", "-o", "Stratum TV", "-d", "16", "-t", "p"] + ([port] if port else []), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            log("TV remote: listening through HDMI-CEC")
+            log("TV remote: listening through HDMI-CEC on", port)
+            active = False
             last = ("", 0.0)
             for line in p.stdout:
+                if not active and "waiting for input" in line.lower():
+                    # tell the TV this is the device being watched: many TVs only send it the remote then
+                    p.stdin.write("as\n")
+                    p.stdin.flush()
+                    active = True
+                    log("TV remote: told the TV that the Pi is the active device")
                 if "key pressed:" not in line:
                     if "could not open a connection" in line.lower() or "no adapters found" in line.lower():
                         log("TV remote: " + line.strip())
@@ -219,8 +272,9 @@ def cec_remote(player, keys=None):
                         player.do(*playing_keys[key])
                 elif ui and key in ui_keys:
                     ui.push(ui_keys[key])  # the TV page moves around with it
-        except OSError:
-            pass
+            log("TV remote: cec-client stopped, trying again")
+        except OSError as e:
+            log("TV remote:", e)
         time.sleep(30)
 
 
@@ -253,7 +307,7 @@ def main():
     threading.Thread(target=reporter, args=(cfg, player), daemon=True).start()
     keys = Keys()
     threading.Thread(target=key_server, args=(keys, player), daemon=True).start()
-    threading.Thread(target=cec_remote, args=(player, keys), daemon=True).start()
+    threading.Thread(target=cec_remote, args=(player, ServerKeys(cfg, keys)), daemon=True).start()
     log(f"Stratum TV {VERSION} for '{cfg.get('name')}' at {cfg['server']}")
     while True:
         try:

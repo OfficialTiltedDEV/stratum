@@ -133,6 +133,8 @@ ROUTES = {
     ("POST", "/api/tv/register"): ("tv_register", "public"),
     ("GET", "/api/tv/next"): ("tv_next", "public"),
     ("POST", "/api/tv/status"): ("tv_status", "public"),
+    ("POST", "/api/tv/key"): ("tv_key", "public"),
+    ("GET", "/api/tv/keys"): ("tv_keys", "public"),
     ("GET", "/api/tv/library"): ("tv_library", "public"),
     ("GET", "/api/tv/art"): ("tv_art", "public"),
     ("GET", "/api/tv/files"): ("tv_files", "public"),
@@ -858,6 +860,23 @@ class Handler(BaseHTTPRequestHandler):
     def tv_next(self):
         tv = self._tv()
         self._json({"command": self.app.players.next_command(tv, wait=25)})
+
+    def tv_key(self):
+        tv = self._tv()
+        key = self._body_json().get("key")
+        if key not in ("up", "down", "left", "right", "enter", "back"):
+            raise HttpError(400, "unknown key")
+        self.app.players.push_key(tv, key)
+        self._json({"ok": True})
+
+    def tv_keys(self):
+        tv = self._tv()
+        try:
+            after = int(self._arg("after", "-1", False))
+        except ValueError:
+            after = -1
+        keys, last = self.app.players.keys_since(tv, after)
+        self._json({"keys": keys, "last": last})
 
     def _tv_user(self, tv):
         u = self.app.store.get_user(self.app.players.user(tv) or "")
