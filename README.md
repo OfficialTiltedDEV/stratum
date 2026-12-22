@@ -273,6 +273,8 @@ A Raspberry Pi (a Pi 5 with 2 GB is plenty) connected to a TV with HDMI becomes 
   per-core bars, memory, network and CPU/memory graphs, graphics card, power and today's prices, storage,
   disk health, services, fans, devices, alerts) and a read-only **File manager**: browse every share,
   play videos and music on the TV, and view photos full-screen (←/→ for the next one).
+- **Intro**: a short Stratum animation at start-up and when the TV is switched on (HDMI-CEC); any button
+  skips it.
 - **Screensaver** after 4 idle minutes: a big clock and slowly drifting posters, with the server's stats.
 - **Play on TV**: open a film in Stratum on your phone and press **Play on TV**. The Pi plays the original file
   full-screen with mpv (MKV, HEVC, 4K, surround; nothing is converted) and continues where you left off.

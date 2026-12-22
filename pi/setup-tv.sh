@@ -14,6 +14,26 @@ RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/m
 USER_TV=stratumtv
 DIR=/opt/stratum-tv
 
+# The mouse pointer: a see-through cursor theme, because the kiosk draws a pointer of its own.
+hide_pointer() {
+  mkdir -p "$DIR/icons/stratum-blank/cursors" /etc/systemd/system/stratum-tv.service.d
+  python3 - "$DIR/icons/stratum-blank" <<'PY'
+import os, struct, sys
+base = sys.argv[1]
+size = 24
+head = struct.pack("<4s3I", b"Xcur", 16, 0x10000, 1) + struct.pack("<3I", 0xfffd0002, size, 28)
+img = struct.pack("<9I", 36, 0xfffd0002, size, 1, 1, 1, 0, 0, 0) + struct.pack("<I", 0)  # one transparent pixel
+for n in ("default", "left_ptr", "pointer", "hand2", "text", "xterm", "watch", "wait", "progress", "grab", "none"):
+    with open(os.path.join(base, "cursors", n), "wb") as f:
+        f.write(head + img)
+with open(os.path.join(base, "index.theme"), "w") as f:
+    f.write("[Icon Theme]\nName=stratum-blank\n")
+PY
+  chmod -R a+rX "$DIR/icons"
+  printf '[Service]\nEnvironment=XCURSOR_PATH=%s/icons XCURSOR_THEME=stratum-blank XCURSOR_SIZE=24\n' "$DIR" \
+    > /etc/systemd/system/stratum-tv.service.d/pointer.conf
+}
+
 if [ "$1" = "update" ]; then
   echo "1/3 Downloading the newest Stratum TV"
   curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py.new" ||
@@ -24,6 +44,7 @@ if [ "$1" = "update" ]; then
   # don't wait 90 s for the browser to close
   mkdir -p /etc/systemd/system/stratum-tv.service.d
   printf '[Service]\nTimeoutStopSec=8\n' > /etc/systemd/system/stratum-tv.service.d/stop.conf
+  hide_pointer
   systemctl daemon-reload
   systemctl kill -s KILL stratum-tv.service 2>/dev/null || true
   systemctl restart --no-block stratum-tv.service
@@ -123,6 +144,7 @@ RestartSec=3
 [Install]
 WantedBy=graphical.target
 EOF
+hide_pointer
 systemctl daemon-reload
 systemctl set-default graphical.target >/dev/null
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true

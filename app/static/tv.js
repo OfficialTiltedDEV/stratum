@@ -21,7 +21,7 @@
   const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
   const toast = msg => { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3500); };
 
-  if (!token) { $('#rows').innerHTML = '<div class="hint">This TV isn\'t set up. In Stratum: Administration → TV players → Add TV, then run the command on the Pi.</div>'; return; }
+  if (!token) { $('#intro').hidden = true; $('#rows').innerHTML = '<div class="hint">This TV isn\'t set up. In Stratum: Administration → TV players → Add TV, then run the command on the Pi.</div>'; return; }
 
   // ---------------------------------------------------------------- library → rows
   let rows = [], fr = 0, fc = [], mode = 'home', dfocus = 0, detailItem = null, lastKey = Date.now();
@@ -71,8 +71,27 @@
       ${it.overview ? `<p>${esc(it.overview)}</p>` : ''}
       ${it.pos > 60 && it.dur ? `<div class="bar-prog"><i style="width:${Math.min(it.pos / it.dur * 100, 100)}%"></i></div>` : ''}
       <div class="ok"><kbd>OK</kbd> ${it.pos > 60 ? 'resume' : 'play'} · <kbd>↑↓←→</kbd> browse</div>`;
-    const bd = $('#bd-img'), src = art(it);
-    if (bd.dataset.src !== src) { bd.classList.remove('on'); bd.dataset.src = src; bd.onload = () => bd.classList.add('on'); bd.src = src; }
+    setBackdrop(art(it));
+  };
+  // the background follows once you stop moving, so it never slows a button press down
+  let bdTimer = null, bdSrc = '';
+  const setBackdrop = src => {
+    if (src === bdSrc) return;
+    bdSrc = src; clearTimeout(bdTimer);
+    bdTimer = setTimeout(() => {
+      const img = new Image();
+      img.onload = () => {
+        if (src !== bdSrc) return;
+        const c = $('#bd-img'), x = c.getContext('2d'), small = document.createElement('canvas');
+        small.width = 10; small.height = 6;  // down to a few pixels and back up = a soft blur
+        const h = img.width * 6 / 10;
+        small.getContext('2d').drawImage(img, 0, Math.max(0, (img.height - h) / 3), img.width, Math.min(h, img.height), 0, 0, 10, 6);
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(small, 0, 0, 10, 6, 0, 0, 64, 36);
+        c.classList.add('on');
+      };
+      img.src = src;
+    }, 250);
   };
 
   // ---------------------------------------------------------------- detail and play
@@ -218,8 +237,23 @@
   };
 
   // ---------------------------------------------------------------- keys (keyboard + TV remote)
+  // ---------------------------------------------------------------- intro (at start, and when the TV is switched on)
+  let introTimer = null;
+  const endIntro = () => {
+    const el = $('#intro'); if (el.hidden || el.classList.contains('out')) return;
+    clearTimeout(introTimer); el.classList.add('out');
+    setTimeout(() => { el.hidden = true; el.classList.remove('out'); }, 500);
+  };
+  const intro = replay => {
+    const el = $('#intro');
+    if (replay) { if (mode === 'saver') stopSaver(); el.hidden = true; void el.offsetWidth; el.hidden = false; }
+    clearTimeout(introTimer); introTimer = setTimeout(endIntro, 3600);
+  };
+
   const onKey = k => {
     lastKey = Date.now();
+    if (k === 'intro') return intro(true);
+    if (!$('#intro').hidden) { endIntro(); return; }  // any button skips it
     if (mode === 'saver') { stopSaver(); return; }
     if (mode === 'viewer') {
       if (k === 'left') viewer.i = (viewer.i - 1 + viewer.list.length) % viewer.list.length;
@@ -320,7 +354,7 @@
       renderRows();
     } catch (e) { $('#rows').innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
   };
-  drawTabs();
+  drawTabs(); intro();
   tick(); setInterval(tick, 1000);
   loadStats(); loadLibrary();
   setInterval(() => { if (mode === 'home' && Date.now() - lastKey > 30000) loadLibrary(); }, 60000);  // new films, progress

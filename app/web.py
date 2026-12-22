@@ -161,6 +161,7 @@ ROUTES = {
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # answer at once (TV remote presses, theme changes)
     server_version = "Stratum/" + VERSION
     app = None  # set by serve()
 
@@ -864,7 +865,7 @@ class Handler(BaseHTTPRequestHandler):
     def tv_key(self):
         tv = self._tv()
         key = self._body_json().get("key")
-        if key not in ("up", "down", "left", "right", "enter", "back"):
+        if key not in ("up", "down", "left", "right", "enter", "back", "intro"):
             raise HttpError(400, "unknown key")
         self.app.players.push_key(tv, key)
         self._json({"ok": True})

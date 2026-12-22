@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.2"
+VERSION = "1.3"
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-mpv.sock")
 
@@ -64,7 +64,7 @@ class Mpv:
             os.unlink(SOCK)
         except OSError:
             pass
-        cmd = ["mpv", "--fs", "--no-terminal", "--hwdec=auto-safe", "--keep-open=no", "--force-window=immediate",
+        cmd = ["mpv", "--fs", "--no-terminal", "--cursor-autohide=always", "--hwdec=auto-safe", "--keep-open=no", "--force-window=immediate",
                "--input-ipc-server=" + SOCK, "--title=" + title, "--osd-font-size=40",
                "--sub-auto=fuzzy", "--cache=yes", "--demuxer-max-bytes=200MiB", url]
         if resume and resume > 5:
@@ -229,6 +229,11 @@ def cec_port():
     return ports[0] if ports else None
 
 
+def line_is_tv_on(line):
+    """cec-client: "TV (0): power status changed from 'standby' to 'on'" (not the first reading, from 'unknown')."""
+    return "TV (0): power status changed" in line and line.rstrip().endswith("to 'on'") and "from 'unknown'" not in line
+
+
 def cec_remote(player, keys=None):
     """The TV's own remote through HDMI-CEC (if the TV and cec-client support it)."""
     if not shutil.which("cec-client"):
@@ -246,10 +251,10 @@ def cec_remote(player, keys=None):
             port = cec_port()
             if not port:
                 log("TV remote: this Pi has no /dev/cec device")
-            p = subprocess.Popen(["cec-client", "-o", "Stratum TV", "-d", "16", "-t", "p"] + ([port] if port else []), stdin=subprocess.PIPE,
+            p = subprocess.Popen((["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + ["cec-client", "-o", "Stratum TV", "-d", "16", "-t", "p"] + ([port] if port else []), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             log("TV remote: listening through HDMI-CEC on", port)
-            active = False
+            active, greeted = False, 0.0
             last = ("", 0.0)
             for line in p.stdout:
                 if not active and "waiting for input" in line.lower():
@@ -258,12 +263,17 @@ def cec_remote(player, keys=None):
                     p.stdin.flush()
                     active = True
                     log("TV remote: told the TV that the Pi is the active device")
+                if line_is_tv_on(line) and not player.playing() and time.time() - greeted > 30:
+                    greeted = time.time()
+                    log("TV switched on: intro")
+                    if ui:
+                        ui.push("intro")
                 if "key pressed:" not in line:
                     if "could not open a connection" in line.lower() or "no adapters found" in line.lower():
                         log("TV remote: " + line.strip())
                     continue
                 key = line.split("key pressed:", 1)[1].split("(")[0].strip().lower()
-                if key == last[0] and time.time() - last[1] < 0.25:
+                if key == last[0] and time.time() - last[1] < 0.07:
                     continue  # libcec may log one press twice
                 last = (key, time.time())
                 log("TV remote:", key)
