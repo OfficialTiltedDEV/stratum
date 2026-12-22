@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0"
+VERSION = "1.1"
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "stratum-tv-mpv.sock")
 
@@ -199,12 +199,21 @@ def cec_remote(player, keys=None):
             "up": ("seek", 300), "down": ("seek", -300), "stop": ("stop", 0), "exit": ("stop", 0), "back": ("stop", 0)}
     while True:
         try:
-            p = subprocess.Popen(["cec-client", "-o", "Stratum TV", "-d", "8", "-t", "p"], stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            # -d 16: key presses are logged at debug level ("key pressed: right (4) ...")
+            p = subprocess.Popen(["cec-client", "-o", "Stratum TV", "-d", "16", "-t", "p"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            log("TV remote: listening through HDMI-CEC")
+            last = ("", 0.0)
             for line in p.stdout:
-                if "key pressed:" not in line or "duration" in line:
+                if "key pressed:" not in line:
+                    if "could not open a connection" in line.lower() or "no adapters found" in line.lower():
+                        log("TV remote: " + line.strip())
                     continue
                 key = line.split("key pressed:", 1)[1].split("(")[0].strip().lower()
+                if key == last[0] and time.time() - last[1] < 0.25:
+                    continue  # libcec may log one press twice
+                last = (key, time.time())
+                log("TV remote:", key)
                 if player.playing():
                     if key in playing_keys:
                         player.do(*playing_keys[key])

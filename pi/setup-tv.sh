@@ -6,11 +6,20 @@
 #   curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh
 # It asks for your server's address and a setup code (Stratum -> Administration -> TV players -> Add TV).
 #   sudo sh setup-tv.sh remove      takes it away again
+#   sudo sh /opt/stratum-tv-setup.sh update   gets the newest Stratum TV program
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "Please run as root:  sudo sh setup-tv.sh"; exit 1; }
 RAW=${STRATUM_RAW:-https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main}
 USER_TV=stratumtv
 DIR=/opt/stratum-tv
+
+if [ "$1" = "update" ]; then
+  curl -fsSL "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py" && chmod 755 "$DIR/stratum-tv.py"
+  curl -fsSL "$RAW/pi/setup-tv.sh" -o /opt/stratum-tv-setup.sh || true
+  systemctl restart stratum-tv.service
+  echo "Stratum TV updated and restarted."
+  exit 0
+fi
 
 if [ "$1" = "remove" ]; then
   systemctl disable --now stratum-tv.service 2>/dev/null || true
