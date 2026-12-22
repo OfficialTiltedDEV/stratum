@@ -132,3 +132,6 @@ body.no-bd #backdrop{display:none}
 @keyframes in-line{from{transform:scaleX(0)}}
 .in-tv{margin-top:1.1vw;font:600 1.5vw var(--mono);letter-spacing:.9em;padding-left:.9em;color:var(--accent);animation:in-letter .4s 2.25s ease-out backwards}
 @media (prefers-reduced-motion:reduce){#intro *{animation:none!important}#intro.out{transform:none}}
+.brand{position:relative}.stats{white-space:nowrap;overflow:hidden;min-width:0}
+.brand small{position:absolute;left:2.6vw;top:100%;margin-top:.15vw;font:500 .72vw var(--mono);letter-spacing:.04em;color:var(--dim);white-space:nowrap}
+.in-ver{position:absolute;bottom:3vw;font:500 1vw var(--mono);color:#7d8794}

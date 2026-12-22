@@ -84,7 +84,7 @@ if [ "$1" = "update" ]; then
   systemctl kill -s KILL stratum-tv.service 2>/dev/null || true
   systemctl restart --no-block stratum-tv.service
   sleep 6
-  if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DIR/stratum-tv.py") is running. Next time: sudo stratum update"
+  if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV $(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$DIR/stratum-tv.py") is running. Next time: sudo stratum update"
   else echo "3/3 Updated, but it hasn't started yet. Look at: sudo journalctl -u stratum-tv -n 50"; fi
   exit 0
 fi

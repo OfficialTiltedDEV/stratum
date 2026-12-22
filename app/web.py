@@ -876,8 +876,10 @@ class Handler(BaseHTTPRequestHandler):
             after = int(self._arg("after", "-1", False))
         except ValueError:
             after = -1
-        keys, last = self.app.players.keys_since(tv, after)
-        self._json({"keys": keys, "last": last})
+        seen = self._arg("v", "", False)  # the version the page runs: answer at once after an update
+        keys, last = self.app.players.keys_since(tv, after, 25 if seen in ("", VERSION) else 0)
+        self._json({"keys": keys, "last": last, "server": VERSION,
+                    "pi": (self.app.players.status.get(tv) or {}).get("version") or ""})
 
     def _tv_user(self, tv):
         u = self.app.store.get_user(self.app.players.user(tv) or "")

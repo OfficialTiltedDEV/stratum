@@ -294,12 +294,22 @@
   const KEYMAP = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', ' ': 'enter',
                   Escape: 'back', Backspace: 'back', BrowserBack: 'back'};
   document.addEventListener('keydown', e => { const k = KEYMAP[e.key]; if (k) { e.preventDefault(); onKey(k); } });
+  // versions, and a reload once the server has been updated (never in the middle of something)
+  let loadedVer = '';
+  const showVersions = d => {
+    if (!d.server) return;
+    loadedVer = loadedVer || d.server;
+    if (d.server !== loadedVer && mode !== 'detail' && mode !== 'viewer') return location.reload();
+    $('#ver').textContent = `server ${d.server}` + (d.pi ? ` · Pi ${d.pi}` : '');
+    $('#in-ver').textContent = `server ${d.server}` + (d.pi ? ` · Pi ${d.pi}` : '');
+  };
   // the TV's remote: the Pi's agent hears it (HDMI-CEC) and passes it on through the server
   (async () => {
     let last = -1;
     for (;;) {
       try {
-        const d = await api('api/tv/keys?after=' + last);
+        const d = await api('api/tv/keys?after=' + last + '&v=' + encodeURIComponent(loadedVer));
+        showVersions(d);
         if (last >= 0) d.keys.forEach(x => onKey(x.key));
         last = d.last;
       } catch (e) { await new Promise(r => setTimeout(r, 3000)); }
