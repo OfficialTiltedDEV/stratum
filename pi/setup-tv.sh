@@ -14,15 +14,27 @@ USER_TV=stratumtv
 DIR=/opt/stratum-tv
 
 if [ "$1" = "update" ]; then
-  curl -fsSL "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py" && chmod 755 "$DIR/stratum-tv.py"
-  curl -fsSL "$RAW/pi/setup-tv.sh" -o /opt/stratum-tv-setup.sh || true
-  systemctl restart stratum-tv.service
-  echo "Stratum TV updated and restarted."
+  echo "1/3 Downloading the newest Stratum TV"
+  curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/stratum-tv.py" -o "$DIR/stratum-tv.py.new" ||
+    { echo "Couldn't download it. Is the Pi online?"; exit 1; }
+  chmod 755 "$DIR/stratum-tv.py.new" && mv "$DIR/stratum-tv.py.new" "$DIR/stratum-tv.py"
+  curl -fsSL --connect-timeout 10 --max-time 60 "$RAW/pi/setup-tv.sh" -o /opt/stratum-tv-setup.sh || true
+  echo "2/3 Restarting (the TV goes black for a moment)"
+  # don't wait 90 s for the browser to close
+  mkdir -p /etc/systemd/system/stratum-tv.service.d
+  printf '[Service]\nTimeoutStopSec=8\n' > /etc/systemd/system/stratum-tv.service.d/stop.conf
+  systemctl daemon-reload
+  systemctl kill -s KILL stratum-tv.service 2>/dev/null || true
+  systemctl restart --no-block stratum-tv.service
+  sleep 6
+  if systemctl is-active --quiet stratum-tv.service; then echo "3/3 Stratum TV updated and running."
+  else echo "3/3 Updated, but it hasn't started yet. Look at: sudo journalctl -u stratum-tv -n 50"; fi
   exit 0
 fi
 
 if [ "$1" = "remove" ]; then
   systemctl disable --now stratum-tv.service 2>/dev/null || true
+  rm -rf /etc/systemd/system/stratum-tv.service.d
   rm -f /etc/systemd/system/stratum-tv.service /etc/stratum-tv.json
   rm -rf "$DIR"
   systemctl daemon-reload
@@ -92,6 +104,7 @@ UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland
 Environment=STRATUM_TV_CONFIG=/etc/stratum-tv.json
 ExecStart=/usr/bin/cage -d -s -- $DIR/session.sh
+TimeoutStopSec=8
 Restart=always
 RestartSec=3
 
