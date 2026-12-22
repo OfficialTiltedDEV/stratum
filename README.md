@@ -256,6 +256,11 @@ New disks are mounted under `/srv/stratum/disks/NAME` with `nofail`, so the serv
 is missing. The Windows network drive and the TV media server are updated automatically. Every disk
 operation is logged in `/var/lib/stratum/storage.log`.
 
+**"No permission" when deleting or renaming?** Files that were already on an attached disk, or that were
+copied in with `sudo`, belong to another user, and Stratum runs as its own restricted user. Press
+**Disks → Fix permissions**: everything in your shares is handed to Stratum. Only folders inside
+`/srv/stratum` are changed (never system files), and links are not followed.
+
 ## Watching on your TV
 
 **LG, Samsung, Sony, Philips and most other smart TVs:** run
