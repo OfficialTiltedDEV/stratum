@@ -15,7 +15,7 @@ import zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, apps, fans, files, health, media, players, security, stats, terminal
+from . import VERSION, apps, fans, files, health, history, media, players, security, stats, terminal
 from .cleaner import Cleaner
 from .hls import HlsBusy
 from .nowplaying import device_name
@@ -24,7 +24,7 @@ from .meta import parse_name
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-STATIC = {"pages.js": "application/javascript; charset=utf-8",
+STATIC = {"pages.js": "application/javascript; charset=utf-8", "history.js": "application/javascript; charset=utf-8",
           "app.js": "application/javascript; charset=utf-8",
           "panel.js": "application/javascript; charset=utf-8",
           "panel.css": "text/css; charset=utf-8",
@@ -87,6 +87,7 @@ ROUTES = {
     ("POST", "/api/logout"): ("logout", "public"),
     ("POST", "/api/account/password"): ("change_password", "user"),
     ("GET", "/api/stats"): ("get_stats", "user"),
+    ("GET", "/api/history"): ("history_get", "user"),
     ("GET", "/api/shares"): ("get_shares", "user"),
     ("GET", "/api/files/list"): ("files_list", "user"),
     ("GET", "/api/files/search"): ("files_search", "user"),
@@ -462,6 +463,12 @@ class Handler(BaseHTTPRequestHandler):
     def get_stats(self):
         store = self.app.store
         self._json(stats.collect(self.app.sampler, store.services(), store.shares_for(self.user)))
+
+    def history_get(self):
+        name = (self.q.get("range") or ["day"])[0]
+        if name not in history.RANGES:
+            raise HttpError(400, "Unknown period")
+        self._json(self.app.history.query(name, self.app.store.shares_for(self.user)))
 
     def get_shares(self):
         store = self.app.store

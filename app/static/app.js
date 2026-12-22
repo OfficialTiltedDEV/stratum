@@ -36,6 +36,7 @@ const thumbUrl = (share, path) => 'api/media/thumb?' + qs({share, path});
 const NATIVE_AUDIO = ['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac'];
 
 const SVG = {
+  chart: '<path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 6-7"/>',
   dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   video: '<rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3"/>',
@@ -190,7 +191,7 @@ function shell() {
     <div class="seg clock" id="tb-clock"></div>
    </header>
    <nav class="side">
-    <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}${link('fans', 'fan', 'Fans')}
+    <div class="grp">SYSTEM</div>${link('dashboard', 'dash', 'Overview')}${link('history', 'chart', 'History')}${link('fans', 'fan', 'Fans')}
     <div class="grp">STORAGE</div>${link('files', 'folder', 'File manager')}${a ? link('disks', 'disk', 'Disks') + link('cleaner', 'broom', 'Disk cleaner') : ''}
     <div class="grp">MEDIA</div>${link('videos', 'video', 'Videos')}${link('music', 'audio', 'Music')}${link('photos', 'image', 'Photos')}
     <div class="grp">CONTROL</div>${a ? link('apps', 'apps', 'Apps') + link('security', 'shield', 'Security') + link('admin', 'server', 'Administration') : ''}${a && ME.terminal ? link('terminal', 'terminal', 'Terminal') : ''}${link('account', 'key', 'Account')}
@@ -260,7 +261,7 @@ function navigate() {
   if (bar && cur && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = cur.offsetLeft - (bar.clientWidth - cur.offsetWidth) / 2;
   const views = {dashboard: viewDashboard, files: viewFiles, videos: viewVideos, watch: viewWatch, music: viewMusic,
     photos: viewPhotos, admin: viewAdmin, account: viewAccount, terminal: viewTerminal, disks: viewDisks, fans: viewFans,
-    apps: viewApps, security: viewSecurity, cleaner: viewCleaner};
+    history: viewHistory, apps: viewApps, security: viewSecurity, cleaner: viewCleaner};
   const fn = views[name] || viewDashboard;
   view().innerHTML = `<div class="empty">loading…</div>`;
   window.scrollTo(0, 0);
@@ -290,7 +291,7 @@ function chart(series, max, n = 60) {
 
 function viewDashboard() {
   view().innerHTML = pageHead('system / overview', 'Server overview', '<span id="d-sub">waiting for telemetry…</span>',
-    `<button id="d-night">${icon('video')} Movie night</button>`) +
+    `<a href="#/history"><button>${icon('chart')} History</button></a><button id="d-night">${icon('video')} Movie night</button>`) +
    `<div class="grid">
     <div class="c12" id="d-alerts" style="display:none"></div>
     <div class="c12" id="d-now" style="display:none"></div>

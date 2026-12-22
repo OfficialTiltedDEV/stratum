@@ -165,6 +165,9 @@ def main():
     from app import lights
     app.lights = lights.Publisher(store, alerts, now)
     threading.Thread(target=app.lights.run, daemon=True).start()
+    from app import history
+    app.history = history.History(store, sampler, energy)
+    threading.Thread(target=app.history.run, daemon=True).start()
     app.meta = meta
     now.external_source = lambda: web.external_playing(app) + app.players.now_items()
     httpd = web.serve(app, args.host, args.port)

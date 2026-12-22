@@ -374,6 +374,16 @@ when the controller stops, fans go back to the motherboard. The motherboard's or
 saved on disk, and handing back is checked; if the sensor driver refuses, the Fans page says so (a restart
 of the server always gives fans back to the BIOS).
 
+## History
+
+**History** shows graphs over 24 hours, 7 days, 30 days or a year: temperatures, load, power, electricity
+per hour/day/month, network, disk space, disk temperatures and fans. Point at a graph (or tap it) for the
+exact values, or press **Show numbers** for a table. Disk space also says how much changed and, after about
+a week, when the disk will be full at the current pace. A hole in a line means the server was off.
+
+Stratum measures all the time and saves one row a minute in `/var/lib/stratum/history.db`: every minute for
+3 days, every 15 minutes for 35 days, and every hour for about 2 years (some tens of megabytes).
+
 ## Electricity cost
 
 **Administration → Electricity price**: choose your price area (Norway NO1–NO5 from hvakosterstrommen.no,

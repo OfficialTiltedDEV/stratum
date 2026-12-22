@@ -415,6 +415,39 @@ h2.sec{font:600 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;c
 .cl-bar[hidden]{display:none}.cl-bar .grow{flex:1}
 .cl-confirm{max-height:240px;overflow:auto;margin:12px 0;padding:10px 12px;border:1px solid var(--line);background:var(--bg2);font:12px/1.7 var(--mono);overflow-wrap:anywhere}
 
+/* ------------------------------------------------------------- history */
+:root{--plot:transparent;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--hi-text:var(--dim);--hi-grid:var(--line)}
+html[data-theme="silver"],html[data-theme="bevel"]{--plot:#fff;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;--hi-text:#444;--hi-grid:#dcdfe3}
+html[data-theme="blueprint"]{--plot:#08254f;--hi-grid:rgba(255,255,255,.16)}
+html[data-theme="frost"]{--plot:rgba(16,22,42,.92);--hi-grid:rgba(255,255,255,.13)}
+.hi-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.hi-seg{display:flex;gap:4px;flex-wrap:wrap}
+.hi-seg button.on{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--accent-ink)!important}
+#hi-body{transition:opacity .15s;align-items:start}#hi-body.busy{opacity:.55}
+.hi-plot{position:relative;height:190px;background:var(--plot);border-radius:min(var(--r),6px);margin-bottom:10px}
+.hi-plot svg{display:block;touch-action:pan-y;cursor:crosshair;outline-offset:2px}
+.hi-plot text{font:11px var(--mono);fill:var(--hi-text)}
+.hi-grid{stroke:var(--hi-grid);stroke-width:1;shape-rendering:crispEdges}
+.hi-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.hi-cur line{stroke:var(--hi-text);stroke-width:1}.hi-cur circle{stroke:var(--panel);stroke-width:2}
+.hi-plot .dimmed{opacity:.45}
+.hi-tip{position:absolute;top:6px;z-index:3;pointer-events:none;background:#14181f;color:#e8ecf2;border:1px solid #3a424e;border-radius:6px;padding:7px 10px;
+ font:12px/1.55 var(--sans);white-space:nowrap;box-shadow:0 6px 20px #0006}
+.hi-tip[hidden]{display:none}.hi-tip .t{color:#a5afbd;font-size:11px}.hi-tip b{color:#fff}.hi-tip i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+.hi-tip span{color:#b9c2ce}
+.hi-leg{width:100%;border-collapse:collapse;font-size:12.5px}
+.hi-leg th{font-weight:500;font-size:11px;color:var(--dim);text-align:right;padding:2px 0 4px 12px}
+.hi-leg td{text-align:right;padding:4px 0 4px 12px;font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;border-top:1px solid var(--line)}
+.hi-leg td:first-child{text-align:left;padding-left:0;font-family:var(--sans);font-size:13px;white-space:normal;overflow-wrap:anywhere}
+.hi-leg td.txt{white-space:normal}
+.hi-leg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:9px;vertical-align:middle}
+.hi-sum{display:flex;gap:24px;color:var(--dim);font-size:13px}.hi-sum b{color:var(--text);font-size:16px}
+.hi-tab{max-height:300px;overflow:auto;margin-bottom:10px;border:1px solid var(--line)}
+.hi-tab table{width:100%;border-collapse:collapse;font-size:12px}
+.hi-tab th,.hi-tab td{text-align:right;padding:5px 10px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+.hi-tab td{font-family:var(--mono)}.hi-tab th{position:sticky;top:0;background:var(--panel2);font-weight:600}
+.hi-tab th:first-child,.hi-tab td:first-child{text-align:left}
+
 /* ------------------------------------------------------------- phones
    Finger-sized controls, tables as cards, and 16px text in fields (an iPhone zooms in on anything smaller). */
 @media (max-width:820px),(max-height:500px){
@@ -486,4 +519,6 @@ h2.sec{font:600 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;c
  .cl-tabs button{min-height:44px}
  .cl-bar{gap:8px 12px}.cl-bar button{flex:1 1 auto}.cl-bar .grow{display:none}
  .se-row{flex-wrap:wrap}
+ .hi-seg{flex:1 1 100%}.hi-seg button{flex:1 1 0;padding:8px 6px;white-space:nowrap}
+ .hi-leg td,.hi-leg th{padding-left:9px}.hi-leg td{font-size:11.5px}
 }
