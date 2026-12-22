@@ -105,7 +105,7 @@ body.no-bd #backdrop{display:none}
 .fm{padding:1.6vw 3.2vw 2vw;height:100%;display:flex;flex-direction:column;min-height:0}
 .fm-path{font:600 1.1vw var(--mono);color:var(--dim);letter-spacing:.05em;margin-bottom:1vw}.fm-path b{color:var(--text)}
 .fm-list{flex:1;overflow:hidden;position:relative;border:1px solid var(--line);border-radius:.9vw;background:color-mix(in srgb,var(--panel) 85%,transparent)}
-.fm-inner{transition:transform .1s ease-out}
+.fm-inner{transition:transform .1s ease-out;will-change:transform}
 .fm-row{display:grid;grid-template-columns:3vw minmax(0,1fr) 9vw 13vw;gap:1vw;align-items:center;padding:.85vw 1.4vw;font-size:1.25vw;border-bottom:1px solid var(--line)}
 .fm-row .ic{font-size:1.6vw;text-align:center}.fm-row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fm-row .sz,.fm-row .dt{font:500 .95vw var(--mono);color:var(--dim);text-align:right}

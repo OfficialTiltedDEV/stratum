@@ -201,11 +201,20 @@
   };
   const fmDraw = () => {
     $('#fm-path').innerHTML = fm.share ? `shares / <b>${esc(fm.share)}</b>${fm.path ? ' / ' + esc(fm.path.split('/').join(' / ')) : ''}` : '<b>shares</b>';
-    $('#fm-list').innerHTML = `<div class="fm-inner">${fm.entries.map((x, i) => `<div class="fm-row ${i === fm.focus && tab === 'files' && zone === 'content' ? 'focus' : ''}">
+    $('#fm-list').innerHTML = `<div class="fm-inner">${fm.entries.map((x, i) => `<div class="fm-row">
       <span class="ic">${x.share ? ICON.drive : ICON[x.dir ? 'dir' : x.kind] || ICON.file}</span><span class="nm">${esc(x.name)}</span>
       <span class="sz">${x.share ? fmtB(x.free) + ' free' : x.dir ? '' : fmtB(x.size)}</span><span class="dt">${x.mtime ? new Date(x.mtime * 1000).toISOString().slice(0, 10) : ''}</span></div>`).join('') || '<div class="hint">Empty folder</div>'}</div>`;
-    const row = $('#fm-list .fm-row.focus');
-    if (row) { const box = $('#fm-list'), inner = $('.fm-inner'), y = row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2; inner.style.transform = `translateY(${-Math.max(0, Math.min(y, inner.scrollHeight - box.clientHeight))}px)`; }
+    fmMove(true);
+  };
+  // moving only shifts the highlight and scrolls; the list itself is not built again
+  const fmMove = jump => {
+    const rows = document.querySelectorAll('#fm-list .fm-row'), box = $('#fm-list'), inner = $('.fm-inner');
+    rows.forEach((r, i) => r.classList.toggle('focus', i === fm.focus && tab === 'files' && zone === 'content'));
+    const row = rows[fm.focus]; if (!row || !inner) return;
+    const y = Math.round(Math.max(0, Math.min(row.offsetTop - (box.clientHeight - row.offsetHeight) / 2, inner.scrollHeight - box.clientHeight)));
+    if (jump) inner.style.transition = 'none';
+    inner.style.transform = `translateY(${-y}px)`;
+    if (jump) { void inner.offsetHeight; inner.style.transition = ''; }
   };
   const viewer = {list: [], i: 0};
   const openViewer = (list, i) => {
@@ -233,7 +242,7 @@
       if (x.kind === 'image') { const pics = fm.entries.filter(e => e.kind === 'image'); return openViewer(pics, pics.indexOf(x)); }
       return toast("This kind of file can't be opened on the TV");
     }
-    fmDraw();
+    fmMove();
   };
 
   // ---------------------------------------------------------------- keys (keyboard + TV remote)
