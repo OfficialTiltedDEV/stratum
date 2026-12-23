@@ -239,7 +239,7 @@ const fail = e => { if (e.out) return; if (e.message === LOST && $('#off')) shak
    browser can run them off the main thread. Everything calms down when the system asks for less motion. */
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const phone = matchMedia('(max-width: 820px), (max-height: 500px)');
-const LIN = !!(window.CSS && CSS.supports && CSS.supports('transition-timing-function', 'linear(0, 1)'));
+const LIN = !!(window.CSS && CSS.supports && CSS.supports('(transition-timing-function:linear(0,1)) and (not ((font:-apple-system-body) or (-webkit-nbsp-mode:space)))'));  // see themes.css
 const SPRING = {
   smooth: {duration: 560, easing: LIN ? 'linear(0,0.006 1.2%,0.022 2.5%,0.083 5.2%,0.164 8%,0.462 17.2%,0.553 20.5%,0.633 23.8%,0.701 27%,0.762 30.5%,0.815 34.2%,0.858 38%,0.897 42.5%,0.927 47.2%,0.951 52.8%,0.97 59%,0.991 74%,1)' : 'cubic-bezier(.22,1,.36,1)'},
   snappy: {duration: 480, easing: LIN ? 'linear(0,0.005 1.2%,0.024 2.8%,0.054 4.2%,0.099 6%,0.192 9%,0.529 18.8%,0.626 22%,0.705 25%,0.773 28%,0.833 31.2%,0.882 34.5%,0.923 38%,0.955 41.8%,0.98 46%,0.996 50.5%,1.007 55.8%,1.011 66.5%,1)' : 'cubic-bezier(.2,1,.3,1)'},
@@ -307,10 +307,12 @@ function morphKids(a, b) {
 
 // A number that glides to its new value.
 const NUMS = new Set();
+// Not on a phone, where every step means drawing that part of the page again.
 function num(el, v, fmt = x => String(Math.round(x))) {
   if (!el) return;
   if (v == null || !isFinite(v)) { NUMS.delete(el); el._v = undefined; el.textContent = '–'; return; }
-  if (el._v === undefined || calm.matches || document.hidden) { NUMS.delete(el); el._v = v; el.textContent = fmt(v); return; }
+  if (!el._eye && !phone.matches) { el._eye = true; onSight(el, on => { el._off = !on; }); }
+  if (el._v === undefined || el._off || phone.matches || calm.matches || document.hidden) { NUMS.delete(el); el._v = v; el.textContent = fmt(v); return; }
   el._t = {from: el._v, to: v, at: performance.now(), fmt};
   if (!NUMS.size) requestAnimationFrame(numFrame);
   NUMS.add(el);
@@ -326,10 +328,25 @@ function numFrame(now) {
   if (NUMS.size) requestAnimationFrame(numFrame);
 }
 
+/* The soft colours behind a film, an album and the music. A blur this wide is worked out anew for every frame on a phone, so
+   there the picture is made soft once: shrunk to a handful of dots, coloured like the CSS filter does it, and drawn large again. */
+function haze(i) {
+  const box = i.parentElement, W = box.clientWidth, H = box.clientHeight; if (!W || !H || !i.naturalWidth) return;
+  const cv = (w, h, from) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; if (from) x.drawImage(from, 0, 0, w, h); return c; };
+  const n = 6, m = Math.max(3, Math.round(n * H / W)), k = Math.max(W / i.naturalWidth, H / i.naturalHeight) * 1.3, sw = W / k, sh = H / k;
+  let c = cv(n * 16, m * 16); c.getContext('2d').drawImage(i, (i.naturalWidth - sw) / 2, (i.naturalHeight - sh) / 2, sw, sh, 0, 0, n * 16, m * 16);
+  for (let f = 8; f; f >>= 1) c = cv(n * f, m * f, c);
+  const x = c.getContext('2d'), d = x.getImageData(0, 0, n, m), p = d.data, s = 1.7, l = parseFloat(getComputedStyle(i).getPropertyValue('--back-l')) || .6;
+  for (let q = 0; q < p.length; q += 4) { const g = .213 * p[q] + .715 * p[q + 1] + .072 * p[q + 2]; for (let e = 0; e < 3; e++) p[q + e] = clamp(g + (p[q + e] - g) * s, 0, 255) * l; }
+  x.putImageData(d, 0, 0);
+  for (let f = 2; f <= 32; f <<= 1) c = cv(n * f, m * f, c);
+  i.dataset.haze = ''; i.src = c.toDataURL();
+}
 // Pictures fade in when they arrive; ones the browser already has are simply there. Broken ones go away.
 let DRAWN = 0;  // when the current page was drawn
 document.addEventListener('load', e => {
   const i = e.target;
+  if (phone.matches && i.tagName === 'IMG' && i.dataset.haze === undefined && i.matches('.f-back>img:not(.f-still),.np-b>img')) return haze(i);
   if (i.tagName !== 'IMG') return;
   if (performance.now() - DRAWN < 140) i.classList.add('now');
   i.classList.add('in');
@@ -537,6 +554,10 @@ function segs(root, pick) {
 })();
 
 // ------------------------------------------------------------- live graphs
+// Tells when something comes on the screen or leaves it, so nothing moves where nobody can see it.
+// Safari can't tell it for parts of a drawing, so there the box around the drawing is watched.
+const WATCH = new WeakMap(), eye = window.IntersectionObserver && new IntersectionObserver(l => l.forEach(e => { (WATCH.get(e.target) || []).forEach(f => f(e.isIntersecting)); if (!e.target.isConnected) eye.unobserve(e.target); }), {rootMargin: '40px'});
+const onSight = (el, f) => { while (el instanceof SVGElement && el.parentElement) el = el.parentElement; if (eye) { WATCH.set(el, [...(WATCH.get(el) || []), f]); eye.unobserve(el); eye.observe(el); } };
 /* A graph that keeps moving, like a heart monitor: every new measurement slides in from the right while the line
    is drawn as one smooth curve. The browser moves the finished drawing, so it costs next to nothing.
    live(box, {colors, max}) → {set(lists, seq)}; `seq` counts the server's measurements, so none is missed or drawn twice. */
@@ -546,7 +567,7 @@ function live(box, {colors, max = 0, every = 2000, floor = 1}) {
   box.classList.add('live'); box.dataset.live = '';
   box.innerHTML = `<div class="lv-c"><div class="lv-m"><svg aria-hidden="true"></svg></div></div>${colors.map(c => `<i class="lv-d" style="color:${c};opacity:0"></i>`).join('')}`;
   const move = $('.lv-m', box), svg = $('svg', box), dots = $$('.lv-d', box);
-  let N = -1, lists = [], run = null, top = max || floor, last = null;
+  let N = -1, lists = [], run = null, top = max || floor, last = null, away = false;
   const slopes = v => {  // no overshoot: the curve never shows a value that wasn't measured
     const d = v.slice(1).map((y, i) => y - v[i]), m = v.map((_, i) => i === 0 ? d[0] || 0 : i === v.length - 1 ? d[i - 1] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
     d.forEach((k, i) => { if (!k) { m[i] = m[i + 1] = 0; return; } const a = m[i] / k, b = m[i + 1] / k, s = Math.hypot(a, b); if (s > 3) { m[i] = 3 * a / s * k; m[i + 1] = 3 * b / s * k; } });
@@ -584,8 +605,9 @@ function live(box, {colors, max = 0, every = 2000, floor = 1}) {
   };
   const api = {
     get top() { return top; },
-    set(l, seq) { if (seq === N) return; const jump = N < 0 || seq - N > 3 || seq < N; N = seq; lists = l; draw(seq, jump); },
+    set(l, seq) { if (seq === N) return; const jump = N < 0 || seq - N > 3 || seq < N; N = seq; lists = l; if (!away) draw(seq, jump); },
   };
+  onSight(box, on => { if (on === !away) return; away = !on; if (on) { run = null; if (N >= 0) draw(N, true); } else [move, svg, ...dots].forEach(e => e.getAnimations().forEach(a => a.finish())); });
   if (window.ResizeObserver) { let w = 0; const ro = new ResizeObserver(() => { if (!box.isConnected) return ro.disconnect(); if (Math.abs(box.clientWidth - w) > 1) { w = box.clientWidth; if (N >= 0) { run = null; draw(N, true); } } }); ro.observe(box); }
   return api;
 }
@@ -593,7 +615,7 @@ function live(box, {colors, max = 0, every = 2000, floor = 1}) {
 // A fan that turns as fast as the real one (slowed down so the eye can follow it).
 function whirl(el, rpm) {
   if (!el || calm.matches) return;
-  if (!el._spin) { el._spin = el.animate([{transform: 'rotate(0)'}, {transform: 'rotate(360deg)'}], {duration: 1000, iterations: Infinity}); el._spin.playbackRate = 0; }
+  if (!el._spin) { el._spin = el.animate([{transform: 'rotate(0)'}, {transform: 'rotate(360deg)'}], {duration: 1000, iterations: Infinity}); el._spin.playbackRate = 0; onSight(el, on => { if (on) el._spin.play(); else el._spin.pause(); }); }
   const r = rpm > 0 ? .25 + rpm / 1100 : 0, a = el._spin, from = a.playbackRate, t0 = performance.now();
   if (Math.abs(from - r) < .02) return;
   const step = now => { if (!el.isConnected) return a.cancel(); const k = clamp((now - t0) / 900, 0, 1); a.updatePlaybackRate(from + (r - from) * k); if (k < 1) requestAnimationFrame(step); };

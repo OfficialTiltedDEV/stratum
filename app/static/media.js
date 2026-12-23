@@ -507,7 +507,7 @@ function drawNp(w) {
   const nx = P.shuffle ? P.left : [...P.queue.keys()].slice(P.i + 1);
   if (!w.firstChild) w.innerHTML = `<div class="np-b" aria-hidden="true"></div><div class="np-c"></div><div class="np-t"></div>${mSeek}<div class="np-go">${mGo()}</div><div class="np-q"></div>`;
   const src = t.cover ? thumbUrl(t.share, t.cover) : '';
-  morph($('.np-b', w), src ? `<img alt="" src="${src}">` : ''); morph($('.np-c', w), coverOf(t));
+  const nb = $('.np-b', w); if (nb.dataset.src !== src) { nb.dataset.src = src; nb.innerHTML = src ? `<img alt="" src="${src}">` : ''; } morph($('.np-c', w), coverOf(t));
   morph($('.np-t', w), `<b class="cut">${esc(trackTitle(t.name))}</b><button type="button" class="link cut" data-m="album">${esc(artistName(t.folder) || albumName(t.folder))}</button>`);
   morph($('.np-q', w), nx.length ? `<h3>Playing next</h3>${nx.slice(0, 40).map(i => `<button type="button" class="clear np-r" data-m="go" data-i="${i}" data-key="${i}">${coverOf(P.queue[i])}<span class="grow"><b class="cut">${esc(trackTitle(P.queue[i].name))}</b><small class="cut">${esc(artistName(P.queue[i].folder) || albumName(P.queue[i].folder))}</small></span></button>`).join('')}` : '');
 }

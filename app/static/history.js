@@ -7,6 +7,8 @@ const hiDay = d => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 const hiWhen = (t, bucket) => { const d = new Date(t * 1000), same = d.toDateString() === new Date().toDateString(); return bucket >= 86400 ? `${hiDay(d)} ${d.getFullYear()}` : same ? hm(d) : `${hiDay(d)}, ${hm(d)}`; };
 const hiNum = (v, unit) => (v == null ? '–' : unit === 'B/s' ? rate(v) : unit === 'rpm' ? `${Math.round(v).toLocaleString('en').replace(',', ' ')} rpm` : unit === 'W' ? `${Math.round(v)} W`
   : unit === 'kWh' ? `${v < 1 ? v.toFixed(3) : v < 100 ? v.toFixed(1) : Math.round(v)} kWh` : unit === '°C' ? `${Math.round(v)}°` : `${v < 10 ? v.toFixed(1) : Math.round(v)}%`);
+// In the table on a phone the unit stands once, above it, so there is room for the names.
+const hiCell = (v, unit) => (unit === 'rpm' && phone.matches ? hiNum(v, unit).replace(' rpm', '') : hiNum(v, unit));
 
 // Round steps for the scale: 1, 2 or 5 × 10ⁿ (for bytes: of KB, MB or GB).
 function hiTicks(lo, hi, unit) {
@@ -106,7 +108,7 @@ function viewHistory(_, page) {
   const readout = p => {
     if (p.bars) { const [k, c] = total(p); return `<div class="hi-e"><b class="num" data-k>${hiNum(k, 'kWh')}</b><b class="num" data-m>${cost(c, p.currency)}</b><span class="cap" data-at>In all, per ${p.per}</span></div>`; }
     const disk = p.id === 'disk';
-    return `<table class="hi-t"><thead><tr><th><span class="sr">What</span></th><th data-at>Now</th>${disk ? '<th>In this time</th>' : '<th>Average</th><th>Highest</th>'}</tr></thead><tbody>${p.series.map((s, k) => `<tr><td><i style="background:var(--s${s.slot})"></i>${esc(shortGpu(s.name))}</td><td data-v="${k}">${hiNum(now(s), p.unit)}</td>${disk ? `<td>${hiDisk(s)}</td>` : `<td>${hiNum(s.points.reduce((a, v) => a + v[1], 0) / s.points.length, p.unit)}</td><td>${hiNum(Math.max(...s.points.map(v => v[3])), p.unit)}</td>`}</tr>`).join('')}</tbody></table>${p.more ? `<p class="cap">${p.more} more not shown.</p>` : ''}`;
+    return `<table class="hi-t"><thead><tr><th><span class="sr">What</span></th><th data-at>Now</th>${disk ? '<th>In this time</th>' : '<th>Average</th><th>Highest</th>'}</tr></thead><tbody>${p.series.map((s, k) => `<tr><td><i style="background:var(--s${s.slot})"></i>${esc(shortGpu(s.name))}</td><td data-v="${k}">${hiCell(now(s), p.unit)}</td>${disk ? `<td>${hiDisk(s)}</td>` : `<td>${hiCell(s.points.reduce((a, v) => a + v[1], 0) / s.points.length, p.unit)}</td><td>${hiCell(Math.max(...s.points.map(v => v[3])), p.unit)}</td>`}</tr>`).join('')}</tbody></table>${p.more ? `<p class="cap">${p.more} more not shown.</p>` : ''}`;
   };
   const list = p => {
     if (p.bars) return table([cap1(p.per), 'Used', 'Cost'], p.bars.slice().reverse().map(b => [hiBar(b.k), hiNum(b.kwh, 'kWh'), b.cost == null ? '–' : cost(b.cost, p.currency)]));
@@ -117,14 +119,14 @@ function viewHistory(_, page) {
     const box = page.$(`[data-plot="${p.id}"]`); if (!box) return; const c = box.closest('.card'), say = (s, v) => { const e = $(s, c); if (e && e.textContent !== v) e.textContent = v; };
     hiPlot(box, p, D, {reveal, at: s => {
       if (p.bars) { const [k, m] = total(p); say('[data-k]', hiNum(s ? s.b.kwh : k, 'kWh')); say('[data-m]', s && s.b.cost == null ? '–' : cost(s ? s.b.cost : m, p.currency)); return say('[data-at]', s ? hiBar(s.b.k) : `In all, per ${p.per}`); }
-      say('[data-at]', s ? hiWhen(s.t, D.bucket) : 'Now'); p.series.forEach((r, k) => say(`[data-v="${k}"]`, hiNum(s ? (s.q[k] || [])[1] : now(r), p.unit)));
+      say('[data-at]', s ? hiWhen(s.t, D.bucket) : 'Now'); p.series.forEach((r, k) => say(`[data-v="${k}"]`, hiCell(s ? (s.q[k] || [])[1] : now(r), p.unit)));
     }});
   });
   const draw = reveal => {
     const l = panels(), young = D.since && D.to - D.since < HI_SPAN[range];
     page.$('#hi-s').textContent = !D.since ? 'The first measurements arrive in a minute or two.' : young ? `Recording since ${hiWhen(D.since, 60)}. The graphs grow from there.` : 'One measurement every minute, kept for about two years.';
     body.classList.toggle('nums', numbers); body._html = null;
-    morph(body, l.map(p => `<section class="card c6 hi-p" data-key="${p.id}${numbers ? 'n' : ''}"><div class="card-h"><h2>${p.title}</h2></div>${readout(p)}${numbers ? `<div class="hi-n">${list(p)}</div>` : `<div class="hi-g-w" data-plot="${p.id}" data-live></div>`}${p.id === 'power' && !D.power_measured ? '<p class="cap">An estimate: this processor doesn’t report how much it uses.</p>' : ''}</section>`).join('') || `<div class="c12">${empty('chart', 'Nothing recorded yet', 'Come back in a minute or two.')}</div>`);
+    morph(body, l.map(p => `<section class="card c6 hi-p" data-key="${p.id}${numbers ? 'n' : ''}"><div class="card-h"><h2>${p.title}</h2>${p.unit === 'rpm' && phone.matches ? '<div class="right">Turns per minute</div>' : ''}</div>${readout(p)}${numbers ? `<div class="hi-n">${list(p)}</div>` : `<div class="hi-g-w" data-plot="${p.id}" data-live></div>`}${p.id === 'power' && !D.power_measured ? '<p class="cap">An estimate: this processor doesn’t report how much it uses.</p>' : ''}</section>`).join('') || `<div class="c12">${empty('chart', 'Nothing recorded yet', 'Come back in a minute or two.')}</div>`);
     if (!numbers) plots(reveal);
   };
   const load = async reveal => {

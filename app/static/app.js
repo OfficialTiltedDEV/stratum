@@ -244,8 +244,7 @@ async function pollStats() {
       if (OFFLINE) online();
       if (first) { $('#host').textContent = s.host.hostname; if (PAGE && PAGE.name_) document.title = `${PAGE.name_} – ${s.host.hostname}`; }
       const rx = s.network.reduce((a, n) => a + n.rx_rate, 0), tx = s.network.reduce((a, n) => a + n.tx_rate, 0), pc = v => Math.round(v) + '%';
-      num($('#v-cpu'), s.cpu.percent, pc); num($('#v-mem'), s.memory.percent, pc);
-      num($('#v-rx'), rx, rate); num($('#v-tx'), tx, rate);
+      if (!phone.matches) { num($('#v-cpu'), s.cpu.percent, pc); num($('#v-mem'), s.memory.percent, pc); num($('#v-rx'), rx, rate); num($('#v-tx'), tx, rate); }   // a phone has no side bar
       statListeners.forEach(f => { try { f(s); } catch (e) { console.error(e); } });
     } catch (e) { if (e.status !== 401 && ME) offline(); }
   }
@@ -345,7 +344,7 @@ function viewDashboard(_, page) {
     q('#d-sub').innerHTML = `<b>${esc(h.hostname)}</b> has been up for ${span(h.uptime_seconds)}.`;
     num(q('#cpu-n'), s.history.cpu.length > 1 ? s.history.cpu[s.history.cpu.length - 2] : s.cpu.percent);  // the value the graph is drawing
     q('#cpu-name').textContent = shortCpu(h.cpu_model);
-    const cores = q('#cpu-cores');
+    const cores = q('#cpu-cores'); if (!cores._eye) { cores._eye = true; [cores, q('.ring')].forEach(e => onSight(e, on => e.classList.toggle('unseen', !on))); }
     if (cores.children.length !== s.cpu.per_core.length) cores.innerHTML = '<span><i></i></span>'.repeat(s.cpu.per_core.length);
     s.cpu.per_core.forEach((p, i) => { cores.children[i].firstChild.style.transform = `scaleY(${Math.max(p, 3) / 100})`; });
     q('#cpu-cap').textContent = `${s.cpu.per_core.length} threads, load ${s.cpu.load[0].toFixed(1)}${s.cpu.power_w != null ? `, using ${Math.round(s.cpu.power_w)} W` : ''}`;

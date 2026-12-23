@@ -30,6 +30,15 @@ def _r(p):
         return ""
 
 
+def _settable(p):
+    """Can the fan's power be set at all? The driver leaves out the write permission when it can't. (The web server
+    itself is never allowed to: the controller below does it, as root. So don't ask what this process may do.)"""
+    try:
+        return bool(os.stat(p).st_mode & 0o200)
+    except OSError:
+        return False
+
+
 def _chip_id(path):
     name = _r(os.path.join(path, "name")) or "chip"
     dev = os.path.realpath(os.path.join(path, "device")) if os.path.exists(os.path.join(path, "device")) else path
@@ -64,7 +73,7 @@ def chips():
                 pwms.append({"id": f"{cid}/pwm{n}", "n": int(n), "value": int(v) if v.isdigit() else None,
                              "percent": round(int(v) * 100 / 255) if v.isdigit() else None,
                              "mode": "manual" if en == "1" else "full" if en == "0" else "auto",
-                             "writable": os.access(os.path.join(path, f), os.W_OK)})
+                             "writable": _settable(os.path.join(path, f))})
             m = re.fullmatch(r"temp(\d+)_input", f)
             if m:
                 n, t = m.group(1), _r(os.path.join(path, f))

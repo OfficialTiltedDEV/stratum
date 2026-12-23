@@ -33,7 +33,8 @@
  --tight:-.026em;--pad:22px;--gap:16px;--gut:40px;--rail:264px;--bar:60px;--dock:0px;
  --smooth:cubic-bezier(.22,1,.36,1);--snap:cubic-bezier(.2,1,.3,1);--bounce:cubic-bezier(.3,1.4,.5,1);
 }
-@supports (transition-timing-function:linear(0,1)){:root{
+/* not in Safari: it can only run plain curves on the graphics chip, and these would make an iPhone stutter */
+@supports (transition-timing-function:linear(0,1)) and (not ((font:-apple-system-body) or (-webkit-nbsp-mode:space))){:root{
  --smooth:linear(0,.006 1.2%,.022 2.5%,.083 5.2%,.164 8%,.462 17.2%,.553 20.5%,.633 23.8%,.701 27%,.762 30.5%,.815 34.2%,.858 38%,.897 42.5%,.927 47.2%,.951 52.8%,.97 59%,.991 74%,1);
  --snap:linear(0,.005 1.2%,.024 2.8%,.054 4.2%,.099 6%,.192 9%,.529 18.8%,.626 22%,.705 25%,.773 28%,.833 31.2%,.882 34.5%,.923 38%,.955 41.8%,.98 46%,.996 50.5%,1.007 55.8%,1.011 66.5%,1);
  --bounce:linear(0,.008 1.2%,.029 2.5%,.062 3.8%,.113 5.2%,.229 8%,.493 13.5%,.607 16%,.719 18.8%,.807 21.2%,.881 23.8%,.945 26.5%,.993 29.2%,1.026 32%,1.056 36.5%,1.063 41.5%,1.055 46.5%,1.015 60.8%,1.002 68.8%,.996 80.2%,1)}}
