@@ -11,6 +11,7 @@ const pad = n => String(n).padStart(2, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+let sound = () => {};   // sound.js puts the click sounds here (the TV page has none: its Raspberry Pi plays them)
 const store = {
   get: (k, d = null) => { try { const v = localStorage.getItem('stratum.' + k); return v == null ? d : v; } catch (e) { return d; } },
   set: (k, v) => { try { localStorage.setItem('stratum.' + k, v); } catch (e) {} },
@@ -266,7 +267,7 @@ async function collapse(el) {
     {height: '0px', opacity: 0, marginBottom: -gap + 'px', paddingTop: '0px', paddingBottom: '0px', transform: 'scale(.96)'}], 'smooth', {fill: 'both'});
   el.remove();
 }
-const shake = el => anim(el, {transform: [0, -9, 8, -6, 5, -3, 0].map(x => `translateX(${x}px)`)}, {duration: 420, easing: 'ease-in-out'});
+const shake = el => sound('bad') || anim(el, {transform: [0, -9, 8, -6, 5, -3, 0].map(x => `translateX(${x}px)`)}, {duration: 420, easing: 'ease-in-out'});
 
 // Change what's inside an element, keeping everything that stayed the same: bars glide to their new width,
 // the row under your finger stays put, and nothing blinks. Give rows a data-key to recognise them when they move.
@@ -337,6 +338,7 @@ document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hid
 // ------------------------------------------------------------ small messages
 let TOAST = null;
 function toast(msg, bad = false) {
+  sound(bad ? 'bad' : 'ok');
   let box = $('#toasts');
   if (!box) {
     box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
@@ -367,7 +369,7 @@ function modal(html, {cls = '', onClose, from} = {}) {
   d.className = 'dlg ' + cls;
   d.innerHTML = `<div class="grab" aria-hidden="true"></div><div class="dlg-in">${html}</div>`;
   const h = $('h2', d); if (h) { h.id = 'dlg-' + Math.random().toString(36).slice(2); d.setAttribute('aria-labelledby', h.id); }
-  document.body.append(d);
+  document.body.append(d); sound('open');
   let open = true;
   const off = () => {
     if (phone.matches) return 'translateY(calc(100% + 24px))';
@@ -375,7 +377,7 @@ function modal(html, {cls = '', onClose, from} = {}) {
     return `translate(${a.left + a.width / 2 - b.left - b.width / 2}px,${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${clamp(a.width / b.width, .3, 1).toFixed(3)})`;
   };
   d.done = async v => {
-    if (!open) return; open = false;
+    if (!open) return; open = false; sound('close');
     d.classList.add('out');
     const y = new DOMMatrix(getComputedStyle(d).transform).m42;
     await anim(d, phone.matches ? [{transform: `translateY(${y}px)`}, {transform: off()}] : [{opacity: 1, transform: 'none'}, {opacity: 0, transform: from ? off() : 'scale(.97)'}],
@@ -456,7 +458,7 @@ function ask({title, text = '', html = '', after = '', ok = 'OK', cancel = 'Canc
       const v = Object.fromEntries([...new FormData(f)]); $$('input[type=checkbox]', f).forEach(c => { v[c.name] = c.checked; });
       if (!run) { result = v; return d.done(); }
       err.hidden = true; go.disabled = true; go.classList.add('busy');
-      try { const r = await run(v); result = r === undefined ? v : r; d.done(); }
+      try { const r = await run(v); result = r === undefined ? v : r; sound('ok'); d.done(); }
       catch (x) { go.disabled = false; go.classList.remove('busy'); if (!x.out) wrong(said(x)); else d.done(); }
     };
   });
@@ -471,10 +473,10 @@ function menu(at, items, title = '') {
   const d = document.createElement('dialog');
   d.className = 'menu'; d.setAttribute('aria-label', title || 'Actions');
   d.innerHTML = `${title ? `<div class="menu-h">${esc(title)}</div>` : ''}<div class="menu-l" role="menu">${items.map((x, i) => x ? `<button type="button" role="menuitem" data-i="${i}" class="${x.danger ? 'bad' : ''}">${x.ic || !x.note ? icon(x.ic || 'file') : ''}<span>${esc(x.label)}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span></button>` : '<hr>').join('')}</div><button type="button" class="menu-x">Cancel</button>`;
-  document.body.append(d);
+  document.body.append(d); sound('open');
   let open = true;
   const close = async f => {
-    if (!open) return; open = false; d.classList.add('out');
+    if (!open) return; open = false; d.classList.add('out'); if (!f) sound('close');
     await anim(d, phone.matches ? [{transform: 'none'}, {transform: 'translateY(110%)'}] : [{opacity: 1}, {opacity: 0}], {duration: phone.matches ? 220 : 110, easing: 'ease-in'}, {fill: 'both'});
     if (d.open) d.close(); d.remove(); if (f) f();
   };

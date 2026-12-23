@@ -26,7 +26,8 @@ from .meta import parse_name
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-STATIC = {"ui.js": "application/javascript; charset=utf-8", "files.js": "application/javascript; charset=utf-8",
+STATIC = {"ui.js": "application/javascript; charset=utf-8", "sound.js": "application/javascript; charset=utf-8",
+          "files.js": "application/javascript; charset=utf-8",
           "media.js": "application/javascript; charset=utf-8", "hardware.js": "application/javascript; charset=utf-8",
           "settings.js": "application/javascript; charset=utf-8",
           "pages.js": "application/javascript; charset=utf-8", "history.js": "application/javascript; charset=utf-8",
@@ -192,6 +193,7 @@ ROUTES = {
     ("POST", "/api/tvs/control"): ("tvs_control", "user"),
     ("POST", "/api/admin/tvs/add"): ("tvs_add", "admin"),
     ("POST", "/api/admin/tvs/remove"): ("tvs_remove", "admin"),
+    ("POST", "/api/admin/tvs/sound"): ("tvs_sound", "admin"),
     ("GET", "/api/lights"): ("lights_get", "user"),
     ("POST", "/api/admin/lights"): ("lights_save", "admin"),
     ("POST", "/api/admin/lights/test"): ("lights_test", "admin"),
@@ -1320,8 +1322,19 @@ class Handler(BaseHTTPRequestHandler):
         return {"share": share["name"], "path": path, "title": f"{t} {ep}"}
 
     def tv_status(self):
-        self.app.players.report(self._tv(), self._body_json())
-        self._json({"ok": True})
+        tv = self._tv()
+        self.app.players.report(tv, self._body_json())
+        self._json({"ok": True, "clicks": self._tv_clicks(tv)})
+
+    def _tv_clicks(self, tv):
+        """The click sounds for a TV's remote: the instrument and the notes, for the Raspberry Pi to play. Without notes: off."""
+        s, (style, loud) = _click_sounds(), self.app.players.sound(tv)
+        if style == "look":
+            style = s["looks"].get(self.app.store.config.data.get("theme") or "graphite", "soft")
+        st = s["styles"].get(style)
+        if not st:
+            return {"id": "off"}
+        return {"id": f"{style} {loud}", "loud": s["loud"].get(loud, 1), "vary": st["vary"], "v": st["v"], "n": {k: st["n"][k] for k in ("move", "tap", "close")}}
 
     def cast_serve(self, path):
         # /api/cast/<token>/<file name>: a one-time address for one film, used by a TV's player
@@ -1365,6 +1378,21 @@ class Handler(BaseHTTPRequestHandler):
             self.app.players.remove(self._body_json().get("id"))
         except players.PlayerError as e:
             raise HttpError(404, str(e))
+        self._json({"ok": True})
+
+    def tvs_sound(self):
+        b = self._body_json()
+        s, tv, sound, loud = _click_sounds(), b.get("id"), b.get("sound"), b.get("loud")
+        if sound not in ("look", "off", *s["styles"]) or loud not in list(s["loud"]):
+            raise HttpError(400, "unknown sound")
+        try:
+            self.app.players.set_sound(tv, sound, loud)
+        except players.PlayerError as e:
+            raise HttpError(404, str(e))
+        try:  # the TV plays an example at once
+            self.app.players.send(tv, {"op": "clicks", "clicks": self._tv_clicks(tv)})
+        except players.PlayerError:
+            pass  # it is off: it gets them when it comes back
         self._json({"ok": True})
 
     # ---------------------------------------------------- status light
@@ -1824,6 +1852,17 @@ def _theme_colors(theme):
                 out[name] = "#" + (h if len(h) == 6 else "".join(c * 2 for c in h))
                 break
     return out
+
+
+_SOUNDS = {}
+
+
+def _click_sounds():
+    """The styles and their notes, from the web app's own sound.js: they are written down in one place only."""
+    if not _SOUNDS:
+        with open(os.path.join(STATIC_DIR, "sound.js"), encoding="utf-8") as f:
+            _SOUNDS.update(json.loads(re.search(r"^const SOUNDS = (\{.*?^\});", f.read(), re.S | re.M).group(1)))
+    return _SOUNDS
 
 
 def external_playing(app):

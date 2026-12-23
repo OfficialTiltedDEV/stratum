@@ -40,11 +40,14 @@ html.panel{scrollbar-gutter:auto!important}
 .pn-q dt{color:var(--dim)}.pn-q dd{font-variant-numeric:tabular-nums;font-weight:500}
 .panel .now-c{gap:1.3rem;padding:1rem;border-radius:calc(var(--r)*.82)}.panel .now-c .pic{width:7.4rem;height:11.1rem;border-radius:calc(var(--rt)*.7)}.panel .now-c .pic.sq{width:8.6rem;height:8.6rem}
 .panel .now-c b{font-size:1.75rem;line-height:1.2;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.panel .now-c .grow{gap:.25rem}.panel .now-c .row{margin-top:.7rem;gap:.8rem}.panel .now-c .cap{font-size:1.3rem}
-.pn-b{display:flex;gap:1rem;margin-top:1.5rem}
+.pn-b{display:flex;gap:.9rem;margin-top:1.5rem}
 /* not everything fits: first the text of the alert gets shorter, then the quiet facts go, then the small print */
 .s0 .pn-a small{-webkit-line-clamp:3}.s1 .pn-q{display:none}.s2 .pn-s p{display:none}.s3 .pn-a small{-webkit-line-clamp:2}.s4 .pn-a small{-webkit-line-clamp:1}
 .pn-b button{height:4.7rem;font-size:1.5rem;border-radius:var(--rb)}.pn-b button .ico{width:2.1rem;height:2.1rem;margin:0}
-.pn-b .ib{width:4.7rem;color:var(--text)}.pn-b #night{flex:1;gap:.8rem}
+/* the three small buttons are one shape, so Movie night keeps its room */
+.pn-g{display:flex;flex:none}.pn-b .ib{width:4.05rem;color:var(--text);border-radius:0;transition:background-color .18s}.pn-b .ib:first-child{border-radius:var(--rb) 0 0 var(--rb);padding-left:.3rem;width:4.3rem}.pn-b .ib:last-child{border-radius:0 var(--rb) var(--rb) 0;padding-right:.3rem;width:4.3rem}
+.pn-b .ib .ico{transition:transform .3s var(--snap)}.panel .pn-b .ib:active{transform:none;background-color:color-mix(in srgb,var(--text) 26%,transparent)}.pn-b .ib:active .ico{transform:scale(.84);transition-duration:.08s}
+.pn-b #night{flex:1;min-width:0;gap:.65rem;padding:0 .4rem;font-size:1.45rem}
 .panel .pn-b button.primary{color:var(--accent-ink)}
 
 /* ---- the right side: the machine */
@@ -130,7 +133,8 @@ html.panel{scrollbar-gutter:auto!important}
 .panel .dlg{width:min(540px,calc(100vw - 32px))}.panel .dlg.wide{width:min(720px,calc(100vw - 32px))}
 .panel .dlg h2{font-size:23px;padding-right:52px;margin-bottom:14px}
 .panel .dlg .ib.p-x{position:absolute;z-index:2;right:16px;top:17px;width:42px;height:42px;background:var(--fill);color:var(--text)}.panel .dlg .p-x .ico{width:20px;height:20px}
-.p-set .sw,.p-set .p-row{padding:12px 0;min-height:62px;border-top:1px solid var(--hair)}.p-set>:first-child{border-top:0}
+.panel .snd-l .opt{min-height:0;padding:8px 0}.panel .snd-l+.li{padding:10px 0 8px}
+.p-set .sw,.p-set .p-row{padding:10px 0;min-height:58px;border-top:1px solid var(--hair)}.p-set>:first-child{border-top:0}
 .p-row{display:flex;align-items:center;justify-content:space-between;gap:18px}.p-row>span{display:grid;gap:2px;min-width:0}.p-row b{font-weight:500}.p-row small,.panel .dlg .sw small{color:var(--dim);font-size:14px;line-height:1.4}
 .panel .dlg .seg button{height:36px;padding:0 15px;font-size:14.5px}
 .p-sw{display:inline-grid;grid-auto-flow:column;width:46px;height:28px;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--line2);flex:none}

@@ -686,7 +686,14 @@ button.add .ico{width:21px;height:21px;margin:0 7px}button.add:active:not(:disab
 .lk-frost{background:radial-gradient(circle at 16% 20%,#ff8fb1,transparent 52%),radial-gradient(circle at 84% 16%,#7aa8ff,transparent 56%),radial-gradient(circle at 62% 96%,#8f6bff,transparent 60%),#3a2a63;--c:#fff}.lk-frost i{border-radius:11px;--b:rgba(255,255,255,.2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.32)}
 .lk-bevel{background:#008080;--c:#000080;--l:#808080}.lk-bevel i{border-radius:0;--b:#c0c0c0;box-shadow:inset 1.5px 1.5px 0 #fff,inset -1.5px -1.5px 0 #404040}.lk-bevel i::before,.lk-bevel i::after{border-radius:0!important}
 .lk-silver{background:linear-gradient(180deg,#f3f5f7,#c5cad0);--c:#1d5bbf;--l:#c9ced4}.lk-silver i{--b:linear-gradient(180deg,#fff,#eef0f3);background:var(--b);box-shadow:0 1px 3px rgba(30,40,60,.28)}
-.acc-g{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);margin-top:44px;align-items:start}
+.acc-o{max-width:600px;margin-top:28px}.sec+.acc-o{margin-top:0}.acc-o+.g-c a{color:var(--link)}
+/* click sounds: each style is a picture of how it sounds, and a line of colour runs along it while you hear it */
+.snds{grid-template-columns:repeat(4,1fr)}
+.snd-w{display:grid;position:relative;place-items:center;height:96px;padding:0 16px;border-radius:18px;background:var(--card);box-shadow:var(--edge,none);color:var(--faint);outline:3px solid transparent;outline-offset:3px;transition:transform .5s var(--snap),color .2s}
+.snd-w svg{grid-area:1/1;width:100%;max-width:200px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round}.snd-w svg+svg{color:var(--link);opacity:0}
+.snd:active .snd-w{transform:scale(.97)}.snd[aria-checked=true] .snd-w{outline-color:var(--link);color:var(--dim)}
+.snd-w.sm{width:84px;height:44px;padding:0 8px;border-radius:12px;background:var(--fill2);box-shadow:none;flex:none}.opt[aria-checked=true] .snd-w{color:var(--dim)}
+.snd-l{margin:6px 0 0}.snd-l .opt{gap:16px}.snd-v{border-top:1px solid var(--hair)!important}
 .vt-look::view-transition-old(root){animation:none;z-index:0}.vt-look::view-transition-new(root){animation:none;z-index:1;mix-blend-mode:normal}
 .vt-look .bar,.vt-look .rail{view-transition-name:none}
 
@@ -901,6 +908,7 @@ button.ap-b{flex:1;min-width:0;height:auto;padding:15px 0;gap:15px;justify-conte
  button,.btn{height:44px;font-size:16px;padding:0 19px}button.sm,.btn.sm{height:38px;font-size:15px;padding:0 15px}
  button.big-b,.btn.big-b{height:52px;font-size:17px}
  button.ib,.btn.ib{width:44px;padding:0}button.ib.sm{width:40px;height:40px}
+ .li>[data-snd]{width:44px;height:44px;padding:0;gap:0;font-size:0;margin-right:-12px;background:none;box-shadow:none;border-color:transparent}.li>[data-snd] .ico{width:22px;height:22px;margin:0}
  .back{height:38px;padding:0 14px 0 8px;font-size:15px}
  button.link{height:auto;padding:3px 0;font-size:inherit}
  .seg button{height:38px;font-size:15px}
@@ -989,7 +997,7 @@ button.ap-b{flex:1;min-width:0;height:auto;padding:15px 0;gap:15px;justify-conte
  .dlg-x{margin:0;order:9;flex:1 1 100%!important}
  .acc{flex-direction:column;text-align:center;gap:14px;margin:0 0 30px}
  .looks{grid-template-columns:1fr 1fr;gap:22px 14px}.look b{font-size:16px}.look small{font-size:14px}
- .acc-g{grid-template-columns:1fr;margin-top:34px;gap:22px}
+ .acc-o{max-width:none;margin-top:24px}.sec+.acc-o{margin-top:0}.snds{grid-template-columns:1fr 1fr}.snd-w{height:84px}
 
 /*</settings-phone>*/
 /*<hardware-phone>*/

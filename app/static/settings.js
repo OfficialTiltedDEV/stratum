@@ -198,17 +198,23 @@ const SET = {
     const draw = () => {
       p.sum(T.length ? plural(T.length, 'TV') : ''); const url = location.origin + '/panel';
       p.draw(D.pending.map(x => `<section class="card hero blue" data-key="p${esc(x.code)}"><span class="hero-i">${icon('tablet')}</span><div class="grow"><h3>A screen wants to connect</h3><p>It shows <b class="num code-n">${esc(x.code.slice(0, 3))} ${esc(x.code.slice(3))}</b> and has the address ${esc(x.ip)}.</p></div><div class="acts"><button type="button" class="primary" data-ok="${esc(x.code)}">Connect…</button></div></section>`).join('')
-        + group(T.map(t => li(esc(t.name), !t.status.online ? 'Turned off' : t.status.playing ? `${t.status.paused ? 'Paused' : 'Playing'} ${esc(t.status.title || 'a film')}` : 'On, showing the overview', `<button type="button" class="ib clear" data-tv="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">${icon('trash')}</button>`, `<span class="sq">${icon('tv')}</span>`, `data-key="${esc(t.id)}"`)).join('')
+        + group(T.map(t => li(esc(t.name), !t.status.online ? 'Turned off' : t.status.playing ? `${t.status.paused ? 'Paused' : 'Playing'} ${esc(t.status.title || 'a film')}` : 'Turned on', `<button type="button" class="sm" data-snd="${esc(t.id)}" aria-label="Click sounds on ${esc(t.name)}">${icon('vol')}Sounds…</button><button type="button" class="ib clear" data-tv="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">${icon('trash')}</button>`, `<span class="sq">${icon('tv')}</span>`, `data-key="${esc(t.id)}"`)).join('')
           + `<button type="button" class="clear add" data-add>${icon('plus')}Add a TV</button>`, 'A small Raspberry Pi behind a TV plays your films there, with the TV’s own remote.', 'TVs')
         + group(D.panels.map(x => li(esc(x.name), `${esc(x.ip)}, connected ${whenL(x.created, false)}`, `<button type="button" class="ib clear" data-un="${esc(x.id)}" aria-label="Disconnect ${esc(x.name)}">${icon('trash')}</button>`, `<span class="sq">${icon('tablet')}</span>`, `data-key="${esc(x.id)}"`)).join('')
           + `<div class="how"><p>${D.panels.length ? 'To add another one, open' : 'Have an old tablet? Let it show how the server is doing, all day. Open'} this address on it. A code appears there, and here you press Connect.</p><span class="code-l"><code>${esc(url)}</code><button type="button" class="sm" data-copy="${esc(url)}">${icon('copy')}<span>Copy</span></button></span></div>`, 'A connected screen can only show things. It can’t open your files.', 'Tablets and other screens'));
     };
     const load = async () => { [D, T] = await Promise.all([api('api/admin/panels'), api('api/tvs').then(r => r.tvs)]); if (p.open) draw(); };
     p.c.addEventListener('click', async e => {
-      const q = s => e.target.closest(`[data-${s}]`), ok = q('ok'), un = q('un'), tv = q('tv');
+      const q = s => e.target.closest(`[data-${s}]`), ok = q('ok'), un = q('un'), tv = q('tv'), snd = q('snd');
       if (ok) { const v = await ask({title: 'Connect this screen?', text: `Check that it shows ${ok.dataset.ok.slice(0, 3)} ${ok.dataset.ok.slice(3)}.`, ok: 'Connect', fields: [{name: 'name', label: 'Name', value: 'Tablet'}], run: async x => { D = await post('api/admin/panels', {action: 'approve', code: ok.dataset.ok, name: x.name}); }}); if (v) { draw(); toast(`${v.name} is connected`); } }
       if (un) { const x = D.panels.find(k => k.id === un.dataset.un); if (x && await sure(`Disconnect ${x.name}?`, 'It asks for a new code the next time.', 'Disconnect', true, async () => { D = await post('api/admin/panels', {action: 'delete', id: x.id}); })) draw(); }
       if (tv) { const x = T.find(k => k.id === tv.dataset.tv); if (x && await sure(`Remove ${x.name}?`, 'It stops working until you set it up again.', 'Remove', true, () => post('api/admin/tvs/remove', {id: x.id}))) load(); }
+      if (snd) {   // the TV itself plays the example, so you hear how it sounds there
+        const t = T.find(k => k.id === snd.dataset.snd); if (!t) return; const v = (t.status.version || '').split('.').map(Number), old = t.status.version && (v[0] < 3 || (v[0] === 3 && v[1] < 1)), on = t.status.online && !old && !t.status.playing;
+        Click.choose({title: `Click sounds on ${t.name}`, now: {sound: t.sound, loud: t.loud}, look: StratumThemes.server(), here: !on, save: o => { Object.assign(t, o); post('api/admin/tvs/sound', {id: t.id, sound: t.sound, loud: t.loud}).catch(fail); },
+          note: old ? 'The Raspberry Pi behind this TV needs the newest version first. Type <code>sudo stratum update</code> on it.' : on ? 'For the TV’s remote. The TV plays an example when you choose.' : t.status.playing ? 'For the TV’s remote. A film is on there now, so you hear the example here.' : 'For the TV’s remote. The TV is off now, so you hear the example here.',
+          end: '<div class="dlg-acts"><button type="button" class="primary" data-close>Done</button></div>'});
+      }
       if (e.target.closest('[data-add]')) {
         let r; const v = await ask({title: 'Add a TV', text: 'You need a Raspberry Pi with Raspberry Pi OS Lite (64-bit), connected to the TV with HDMI and to your network.', ok: 'Next', fields: [{name: 'name', label: 'Which TV is it?', value: 'Living room TV'}], run: async x => { r = await post('api/admin/tvs/add', {name: x.name}); }}); if (!v) return;
         const server = r.server || location.origin, cmd = `curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh -s ${server} ${r.code}`;
@@ -292,9 +298,12 @@ function viewAccount(_, page) {
   page.title('Account');
   const T = window.StratumThemes, u = ME.user, nameOf = id => (T.list.find(t => t.id === id) || {}).name || id;
   page.draw(`<section class="acc"><span class="face xl">${esc(u.name[0] || '?')}</span><div><h1>${esc(u.name)}</h1><p class="lead">${[u.admin ? 'Admin' : '', u.readonly ? 'can look and play, not change anything' : ''].filter(Boolean).join(', ').replace(/^./, m => m.toUpperCase()) || 'Can add, change and delete files'}</p></div></section>
-    <div class="sec"><h2>Look</h2></div><div class="looks" id="looks" role="radiogroup" aria-label="Look"></div>
-    <div class="acc-g"><section class="card g">${toggle('device', 'Only on this device', T.deviceOnly(), '<span id="look-n"></span>')}</section>
-     <section class="card g">${li('Password', 'Your other devices are signed out when you change it.', '<button type="button" class="sm" data-a="pw">Change…</button>')}${li('Sign out', `On this device, from ${esc(STATS ? STATS.host.hostname : 'the server')}.`, '<button type="button" class="sm" data-a="out">Sign out</button>')}</section></div>
+    <div class="sec"><h2>Look</h2></div><div class="looks" id="looks" role="radiogroup" aria-label="Look" data-quiet></div>
+    <section class="card g acc-o">${toggle('device', 'Only on this device', T.deviceOnly(), '<span id="look-n"></span>')}</section>
+    <div class="sec"><h2>Click sounds</h2></div><div class="looks snds" id="snds" role="radiogroup" aria-label="Click sounds" data-quiet></div>
+    <section class="card g acc-o" id="snd-v" data-quiet>${li('Volume', '', seg('loud', [['quiet', 'Quiet'], ['normal', 'Normal'], ['loud', 'Loud']], Click.loud(), 'Volume of the click sounds'))}</section>
+    <p class="g-c">Only on this device, and never during a film or music${/iP(hone|ad|od)/.test(navigator.userAgent) ? ', or when the iPhone is on silent' : ''}.${u.admin ? ' A TV has a choice of its own: Settings, <a href="#/admin/screens">TVs and tablets</a>.' : ''}</p>
+    <div class="sec"><h2>Signing in</h2></div><section class="card g acc-o">${li('Password', 'Your other devices are signed out when you change it.', '<button type="button" class="sm" data-a="pw">Change…</button>')}${li('Sign out', `On this device, from ${esc(STATS ? STATS.host.hostname : 'the server')}.`, '<button type="button" class="sm" data-a="out">Sign out</button>')}</section>
     <p class="g-c">Stratum ${esc(ME.version)}</p>`);
   const draw = () => {
     const cur = T.get();
@@ -302,7 +311,9 @@ function viewAccount(_, page) {
     const c = page.$('[name=device]'); c.checked = T.deviceOnly(); if (!u.admin) { c.checked = true; c.disabled = !T.deviceOnly(); }
     page.$('#look-n').textContent = T.deviceOnly() ? `Your other devices use ${nameOf(T.server())}.` : u.admin ? 'Off: computers, phones and the tablet all change at once.' : 'Only an admin can change it for every device.';
   };
-  draw(); T.onChange(() => page.open && draw());
+  const hear = () => { page.$('#snd-v').hidden = Click.choice() === 'off'; morph(page.$('#snds'), Click.NAMES.map(([id, n, about]) => `<button type="button" class="clear look snd" role="radio" aria-checked="${id === Click.choice()}" data-s="${id}" data-key="${id}"><span class="snd-w">${Click.art(id)}</span><b>${n}</b><small>${id === 'look' ? `Now ${Click.name(Click.real(id))}` : about}</small></button>`).join('')); };
+  draw(); hear(); T.onChange(() => { if (page.open) { draw(); hear(); } });
+  segs(page.$('#snd-v'), v => { Click.save({loud: v}); Click.hush(); Click.play('tap'); });
   // The new look spreads out from the place you pressed.
   const spread = (at, f) => {
     if (!document.startViewTransition || calm.matches) return f();
@@ -313,6 +324,8 @@ function viewAccount(_, page) {
   };
   page.el.addEventListener('click', async e => {
     const b = e.target.closest('[data-t]'), a = (e.target.closest('[data-a]') || {dataset: {}}).dataset.a;
+    const s = e.target.closest('[data-s]'); if (s) { Click.save({sound: s.dataset.s}); hear(); Click.example(s.dataset.s, $('.snd-w', s)); }
+    if (b) Click.play('go', {as: Click.real(Click.choice(), b.dataset.t)});   // the new look answers with its own sound
     if (b && b.dataset.t !== T.get()) { const id = b.dataset.t; try { await spread(b, () => (page.$('[name=device]').checked || !u.admin ? T.setDevice(id) : T.setAll(id))); } catch (err) { fail(err); } }
     if (a === 'out') signOut();
     if (a === 'pw' && await ask({title: 'Change your password', ok: 'Change', fields: [{name: 'old', label: 'Password you have now', type: 'password', auto: 'current-password'}, {name: 'new', label: 'New password', type: 'password', min: 8, auto: 'new-password', note: 'At least 8 characters.'}, {name: 'again', label: 'New password again', type: 'password', auto: 'new-password'}],

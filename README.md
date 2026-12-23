@@ -73,6 +73,8 @@ If your server was installed before the `update` command existed, run this once 
   An admin picks one on the Account page and every device switches at once (computers,
   phones, the tablet, the TV, even the sign-in page). A device can keep its own instead (*Only on this
   device*, or the tablet's settings). Fonts are bundled, so everything works without internet.
+- **Click sounds**: a press, another page, a window, a switch and an error each have their own short sound. Six styles
+  or off, on the website, the tablet and the TV. See [Click sounds](#click-sounds).
 - **Made for every screen**: computer, phone, tablet and TV, with a mouse, a finger, a remote or only the keyboard.
   If you turned on *less motion* on your device, Stratum holds still too.
 - **Terminal**: a real terminal in the browser for admins, on the website and on the tablet.
@@ -289,6 +291,8 @@ A Raspberry Pi (a Pi 5 with 2 GB is plenty) connected to a TV with HDMI becomes 
   night mode, timing), *More* (speed, fill the screen, chapters), *Next episode* and *Stop*. Language and size
   are remembered. ←/→ skip 30 s (further when pressed quickly), Back twice stops. Series continue with the
   next episode by themselves; Back on the "Next episode" card prevents it.
+- **Click sounds** for the arrows, OK and Back, through the TV's speakers. Choose them on the server: **Settings →
+  TVs and tablets → Sounds…** They stop during films.
 - **Intro**: a short animation at start-up and when the TV is switched on (HDMI-CEC); any button skips it.
 - **Screen saver** after 4 minutes: a large clock and how the server is doing (no film posters). It moves now and then,
   so nothing burns into the TV.
@@ -400,6 +404,19 @@ device, progress). Press **Movie night** on the Overview or on the tablet: for t
 4 hours (or until you switch it off) the library isn't rescanned, no new thumbnails are made, and only
 critical alerts are sent to your phone; the others arrive when movie night ends.
 
+## Click sounds
+
+What a press does decides how it sounds: a plain press, another page, a window that opens or closes, a switch
+that goes on or off, something that is done, and something that went wrong. From the start they match the look:
+relays with *Datacenter*, a keyboard with *TTY*, bells with *Frost* and so on. Choose another style (Soft, Keyboard,
+Glass, Wood, Relay, Retro), the volume, or **Off**:
+
+- **Website**: on the **Account** page, for this browser only.
+- **Tablet**: tap the gear, then **Click sounds → Change…**
+- **TV**: **Settings → TVs and tablets → Sounds…** next to the TV. The TV plays an example when you choose.
+
+They stay away during films, music and movie night, and in the terminal. An iPhone plays none while it is on silent.
+
 ## Tablet status light and spoken alerts
 
 On the tablet, tap the gear:
@@ -436,7 +453,12 @@ next to that code under **Settings → TVs and tablets**. The screen then shows 
 temperatures, CPU power in watts, services and library counts, and stays paired after restarts.
 A paired screen can only read stats: it can't open files, settings or the terminal.
 
-Tap the gear for full screen, night dimming (23:00–07:00) and keeping the screen on. Browsers only
+**Full screen**: tap the button with the four corners, between *Movie night* and the gear. The tablet remembers it.
+After a restart, browsers want one touch first: the first touch anywhere on the screen brings full screen back.
+Tap the button again to leave. If the button isn't there, the tablet's browser can't do this: open its menu, choose
+*Add to Home screen* and start Stratum from there.
+
+Tap the gear for night dimming (23:00–07:00), click sounds and keeping the screen on. Browsers only
 allow "keep screen on" over https (use the Tailscale https address), so otherwise set the tablet's
 screen timeout to the longest value, or on Android turn on *Developer options → Stay awake*.
 

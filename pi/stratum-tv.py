@@ -10,11 +10,15 @@ TV's own remote.
     stratum-tv.py --register http://SERVER:8088 CODE    (done once by the installer)
     stratum-tv.py                                        (the service)
 """
+import array
+import ctypes
 import http.server
 import glob
 import json
+import math
 import os
 import queue
+import random
 import shutil
 import socket
 import subprocess
@@ -24,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "3.0.0"  # same number as the server release
+VERSION = "3.1.0"  # same number as the server release
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFS = os.path.join(os.path.expanduser("~"), ".stratum-tv-player.json")  # subtitle/sound choices
@@ -58,12 +62,22 @@ class Mpv:
         self.title = ""
         self.lock = threading.Lock()
         self.on_next = None  # called with {"share", "path"} when the next episode should start
+        self.starting = False
+        self.quiet = lambda: None  # called before a film: the click sounds let go of the TV's sound
 
     def playing(self):
         return self.proc is not None and self.proc.poll() is None
 
     def play(self, url, resume, cast, title, info=None):
-        self.stop()
+        self.starting = True
+        try:
+            self.stop()
+            self.quiet()
+            self._start(url, resume, cast, title, info)
+        finally:
+            self.starting = False
+
+    def _start(self, url, resume, cast, title, info):
         try:
             os.unlink(SOCK)
         except OSError:
@@ -141,6 +155,186 @@ class Mpv:
             self.command("script-message", "stratum-volume", str(value))
         elif op == "stop":
             self.stop()
+
+
+def hdmi_ports():
+    """The Pi's HDMI ports with a TV on them, counted from 0 (a Pi 5 has two)."""
+    for st in sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status")):
+        try:
+            with open(st) as f:
+                if f.read().strip() == "connected":
+                    yield int(st.split("-HDMI-A-")[1].split("/")[0]) - 1
+        except (OSError, ValueError):
+            continue
+
+
+class Speaker:
+    """The TV's sound, straight from ALSA's library: mpv brings it along, so there is nothing extra to install."""
+
+    def __init__(self, rate):
+        self.lib = lib = ctypes.CDLL("libasound.so.2")
+        lib.snd_strerror.restype = ctypes.c_char_p
+        lib.snd_pcm_writei.restype = ctypes.c_long
+        lib.snd_pcm_writei.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong]
+        self.pcm, self.rate, self.sent, self.t0 = ctypes.c_void_p(), rate, 0, time.monotonic()
+        names = ["default:CARD=vc4hdmi%d" % n for n in hdmi_ports() if n][:1] + ["default"]
+        for name in names:
+            err = lib.snd_pcm_open(ctypes.byref(self.pcm), name.encode(), 0, 1)  # 1: don't wait when something else uses it
+            if err >= 0:
+                break
+        else:
+            raise OSError(self.why(err))
+        for delay in (40000, 90000, 200000):  # microseconds between a press and its sound; some TVs want more
+            err = lib.snd_pcm_set_params(self.pcm, 2, 3, 2, rate, 1, delay)  # 16 bits, two speakers
+            if err >= 0:
+                return
+        self.close()
+        raise OSError(self.why(err))
+
+    def why(self, err):
+        return self.lib.snd_strerror(int(err)).decode(errors="replace")
+
+    def write(self, data, go):
+        """Hand over some sound, and wait for room as long as go() says so."""
+        stuck = time.monotonic() + 3
+        while data and go():
+            n = self.lib.snd_pcm_writei(self.pcm, data, len(data) // 4)
+            if n == -11:  # full
+                if time.monotonic() > stuck:
+                    raise OSError("the TV doesn't take any sound")
+                self.lib.snd_pcm_wait(self.pcm, 50)
+            elif n < 0:
+                if self.lib.snd_pcm_recover(self.pcm, int(n), 1) < 0:
+                    raise OSError(self.why(n))
+            else:
+                data, self.sent = data[n * 4:], self.sent + n
+        if self.sent / self.rate - (time.monotonic() - self.t0) > 0.5:
+            time.sleep(0.1)  # something that swallows sound faster than time goes by
+
+    def close(self):
+        self.lib.snd_pcm_drop(self.pcm)
+        self.lib.snd_pcm_close(self.pcm)
+
+
+class Clicks:
+    """Short click sounds for the remote. This program makes them and not the TV page, because a browser would keep the TV's sound
+    to itself, and films would stay silent. The sound is opened at the first press and let go of after some quiet minutes, and
+    always before a film. Which sounds and how loud comes from the server (Settings, TVs and tablets)."""
+    RATE, STEP, KEEP = 48000, 480, 180  # samples a second, samples at a time (10 ms), seconds of quiet before letting go
+
+    def __init__(self, busy):
+        self.busy = busy  # a film plays, or is about to
+        self.cond = threading.Condition()
+        self.sounds, self.recipe = {}, None
+        self.now, self.until, self.again, self.open = [], 0.0, 0.0, False
+        # not quite silence: some TVs and soundbars doze off when there is really nothing, and then miss the start of a click
+        self.still = array.array("h", [(i // 24 * 7919 % 3) - 1 for i in range(self.STEP) for _ in (0, 1)]).tobytes()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def set(self, recipe):
+        if recipe == self.recipe:
+            return
+        self.recipe = recipe
+        r = recipe or {}
+        vary = r.get("vary") or 0  # every press a little different, like the real thing
+        sounds = {k: [self.make(r["v"], [[n[0] * f] + n[1:] for n in notes], r.get("loud", 1)) for f in ((1 - vary, 1, 1 + vary) if vary else (1,))]
+                  for k, notes in (r.get("n") or {}).items()}
+        with self.cond:
+            self.sounds = sounds
+
+    @classmethod
+    def make(cls, v, notes, loud=1.0):
+        """One sound from its notes. The web app does the same sums (app/static/sound.js), and explains the numbers."""
+        rate, pi2 = cls.RATE, 2 * math.pi
+        notes = [(list(n) + [1, None][len(n) - 3:])[:5] for n in notes]
+        end = max(at + max(up + down * long * 7 for _, _, _, up, down, _ in v) for _, at, _, long, _ in notes)
+        out = [0.0] * math.ceil(end / 1000 * rate)
+        for pitch, at, vol, long, own in notes:
+            for wave, mul, bend, up, down, level in v:
+                hz, k, b = pitch * mul, down * long, own if own and not wave else bend
+                start, w = math.floor(at / 1000 * rate + 0.5), pi2 * min(hz, rate * 0.45) / rate
+                al, c, ph, seed, x1, x2, y1, y2 = math.sin(w) / 2, 2 * math.cos(w), 0.0, 1, 0.0, 0.0, 0.0, 0.0
+                over = [h for h in (3, 5, 7) if hz * h < 9000] if wave == 1 else []
+                for i in range(min(len(out) - start, math.ceil((up + k * 7) / 1000 * rate))):
+                    t = i / rate * 1000
+                    if wave == 2:
+                        seed = seed * 16807 % 2147483647
+                        x = seed / 1073741823.5 - 1
+                        s = (al * (x - x2) + c * y1 - (1 - al) * y2) / (1 + al)
+                        x2, x1, y2, y1 = x1, x, y1, s
+                    else:
+                        ph += w * (1 + (b - 1) * math.exp(-t / 8 / long))
+                        s = math.sin(ph) + sum(math.sin(ph * h) / h for h in over)
+                    out[start + i] += s * vol * level * (t / up if t < up else math.exp((up - t) / k))
+        return array.array("h", [max(-32767, min(32767, round(x * loud * 32767))) for x in out])
+
+    def play(self, kind, after=0.0):
+        with self.cond:
+            now = time.monotonic()
+            if kind in self.sounds and now >= self.again and not self.busy():
+                self.now.append([random.choice(self.sounds[kind]), -int(after * self.RATE), now])
+                self._want()
+
+    def example(self):
+        for kind, after in (("move", 0), ("move", .15), ("move", .3), ("tap", .6), ("close", 1)):
+            self.play(kind, after + (0 if self.open else .8))  # a TV needs a moment to notice that there is sound
+
+    def wake(self):
+        """Someone turned the TV on: open the sound, so that it is ready for the first press."""
+        with self.cond:
+            if self.sounds and not self.busy():
+                self._want()
+
+    def _want(self):
+        self.until = time.monotonic() + self.KEEP
+        self.cond.notify_all()
+
+    def quiet(self):
+        """Let go of the TV's sound. Comes back when that is done."""
+        with self.cond:
+            self.until = 0.0
+            if not self.cond.wait_for(lambda: not self.open, 2):
+                log("click sounds: still using the TV's sound")
+
+    def _go(self):
+        return self.until > time.monotonic() and not self.busy()
+
+    def _run(self):
+        while True:
+            with self.cond:
+                self.open = False
+                self.now.clear()
+                self.cond.notify_all()
+                while not self._go() or time.monotonic() < self.again:
+                    self.cond.wait(max(0.1, self.again - time.monotonic()) if self._go() else None)
+                self.open = True
+            speaker = None
+            try:
+                speaker = Speaker(self.RATE)
+                with self.cond:  # it took a while: what was pressed long ago stays silent, instead of everything at once
+                    self.now = [n for n in self.now if n[1] < 0 or time.monotonic() - n[2] < 0.25]
+                while self._go():
+                    speaker.write(self._mix(), self._go)
+            except Exception as e:
+                log("click sounds:", e)
+                self.again = time.monotonic() + 30
+            finally:
+                if speaker:
+                    speaker.close()
+
+    def _mix(self):
+        """The next 10 ms: the sounds that are playing, added up."""
+        with self.cond:
+            if not self.now:
+                return self.still
+            out = [0] * self.STEP
+            for n in self.now:
+                s, p, _ = n
+                for i in range(max(0, -p), min(self.STEP, len(s) - p)):
+                    out[i] += s[p + i]
+                n[1] += self.STEP
+            self.now = [n for n in self.now if n[1] < len(n[0])]
+        return array.array("h", [max(-32767, min(32767, x)) for x in out for _ in (0, 1)]).tobytes()
 
 
 class Keys:
@@ -235,16 +429,9 @@ class ServerKeys:
 def cec_port():
     """The CEC device of the HDMI port the TV is plugged into (a Pi 5 has two)."""
     ports = sorted(glob.glob("/dev/cec*"))
-    for st in sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status")):
-        try:
-            with open(st) as f:
-                if f.read().strip() != "connected":
-                    continue
-            dev = "/dev/cec%d" % (int(st.split("-HDMI-A-")[1].split("/")[0]) - 1)
-        except (OSError, ValueError):
-            continue
-        if dev in ports:
-            return dev
+    for n in hdmi_ports():
+        if "/dev/cec%d" % n in ports:
+            return "/dev/cec%d" % n
     return ports[0] if ports else None
 
 
@@ -253,7 +440,7 @@ def line_is_tv_on(line):
     return "TV (0): power status changed" in line and line.rstrip().endswith("to 'on'") and "from 'unknown'" not in line
 
 
-def cec_remote(player, keys=None):
+def cec_remote(player, keys=None, clicks=None):
     """The TV's own remote through HDMI-CEC (if the TV and cec-client support it)."""
     if not shutil.which("cec-client"):
         log("TV remote: cec-client isn't installed (sudo apt install cec-utils)")
@@ -285,6 +472,8 @@ def cec_remote(player, keys=None):
                 if line_is_tv_on(line) and not player.playing() and time.time() - greeted > 30:
                     greeted = time.time()
                     log("TV switched on: intro")
+                    if clicks:
+                        clicks.wake()
                     if ui:
                         ui.push("intro")
                 if "key pressed:" not in line:
@@ -300,6 +489,8 @@ def cec_remote(player, keys=None):
                     if key in film_keys:
                         player.do("key", film_keys[key])
                 elif ui and key in ui_keys:
+                    if clicks:
+                        clicks.play({"enter": "tap", "back": "close"}.get(ui_keys[key], "move"))
                     ui.push(ui_keys[key])  # the TV page moves around with it
             log("TV remote: cec-client stopped, trying again")
         except OSError as e:
@@ -307,10 +498,15 @@ def cec_remote(player, keys=None):
         time.sleep(30)
 
 
-def reporter(cfg, player):
+def reporter(cfg, player, clicks):
+    first = True
     while True:
         try:
-            call(cfg, "POST", "/api/tv/status", dict(player.state(), version=VERSION), timeout=10)
+            r = call(cfg, "POST", "/api/tv/status", dict(player.state(), version=VERSION), timeout=10)
+            clicks.set(r.get("clicks"))
+            if first:
+                first = False
+                clicks.wake()
         except Exception as e:
             log("status:", e)
         time.sleep(3)
@@ -333,6 +529,8 @@ def main():
         return
     cfg = load_config()
     player = Mpv()
+    clicks = Clicks(lambda: player.starting or player.playing())
+    player.quiet = clicks.quiet
 
     def play_next(n):
         try:
@@ -340,10 +538,10 @@ def main():
         except Exception as e:
             log("next episode:", e)
     player.on_next = play_next
-    threading.Thread(target=reporter, args=(cfg, player), daemon=True).start()
+    threading.Thread(target=reporter, args=(cfg, player, clicks), daemon=True).start()
     keys = Keys()
     threading.Thread(target=key_server, args=(keys, player), daemon=True).start()
-    threading.Thread(target=cec_remote, args=(player, ServerKeys(cfg, keys)), daemon=True).start()
+    threading.Thread(target=cec_remote, args=(player, ServerKeys(cfg, keys), clicks), daemon=True).start()
     log(f"Stratum TV {VERSION} for '{cfg.get('name')}' at {cfg['server']}")
     while True:
         try:
@@ -361,6 +559,9 @@ def main():
         try:
             if c["op"] == "play":
                 player.play(c["url"], c.get("resume", 0), c.get("cast"), c.get("title") or "Stratum", c.get("info"))
+            elif c["op"] == "clicks":  # someone chose other click sounds: let them hear those
+                clicks.set(c.get("clicks"))
+                clicks.example()
             else:
                 player.do(c["op"], c.get("value", 0))
         except Exception as e:

@@ -29,9 +29,9 @@ function pages(el, rows, dots, none = '') {
   if (turn) { st.page++; st.at = Date.now(); }
   if (st.page >= n) st.page = 0;
   el.style.setProperty('--fit', Math.min(fit, rows.length));
-  const out = () => rows.slice(st.page * fit, st.page * fit + fit).join('');
-  if (turn) anim(el, [{opacity: 1}, {opacity: 0}], {duration: 180, easing: 'ease-in'}, {fill: 'both'}).then(function () { morph(el, out()); spin(el); el.getAnimations().forEach(a => a.cancel()); anim(el, [{opacity: 0}, {opacity: 1}], {duration: 320, easing: 'ease-out'}); });
-  else morph(el, out());
+  st.out = () => rows.slice(st.page * fit, st.page * fit + fit).join('');   // kept: while a page turns, the tablet may turn too
+  if (turn) anim(el, [{opacity: 1}, {opacity: 0}], {duration: 180, easing: 'ease-in'}, {fill: 'both'}).then(function () { morph(el, st.out()); spin(el); el.getAnimations().forEach(a => a.cancel()); anim(el, [{opacity: 0}, {opacity: 1}], {duration: 320, easing: 'ease-out'}); });
+  else morph(el, st.out());
   morph(dots, n > 1 ? Array.from({length: n}, (_, i) => `<i class="${i === st.page ? 'on' : ''}"></i>`).join('') : '');
 }
 const spin = el => $$('[data-rpm]', el).forEach(r => whirl($('.ico', r), +r.dataset.rpm));

@@ -7,9 +7,10 @@ const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
 // A Stratum TV (Raspberry Pi) opens /panel#tv=TOKEN: keep the token, then hide it from the address bar.
 if (/^#tv=/.test(location.hash)) { localStorage.setItem(TOKEN_KEY, decodeURIComponent(location.hash.slice(4))); history.replaceState(null, '', location.pathname); }
 let token = localStorage.getItem(TOKEN_KEY) || '';
-let prefs = {night: 'dim', speak: false, nowfull: false};
+let prefs = {night: 'dim', speak: false, nowfull: false, full: false};
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) {}
 if (typeof prefs.dim === 'boolean') { prefs.night = prefs.dim ? 'dim' : 'off'; delete prefs.dim; }  // older setting
+const FS = {can: !!(document.fullscreenEnabled || document.webkitFullscreenEnabled), on: () => !!(document.fullscreenElement || document.webkitFullscreenElement), seen: 0};   // full screen
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {} };
 let mode = '', DATA = null, lastOk = 0, OFF = false, timer = 0, MORE = null;
 function boot() {}  // ui.js calls this when a sign-in has ended; here only the terminal signs in, and it says so itself
@@ -63,7 +64,7 @@ function build() {
      <div class="pn-c"><div class="pn-t" id="time" role="timer"><i></i><i></i><b>:</b><i></i><i></i></div><div class="pn-d" id="date"></div></div>
      <div class="pn-s"><h1><i class="lamp off" id="lamp"></i><span id="say"></span></h1><p id="sub"></p></div>
      <div class="pn-al" id="alerts" role="status"></div><div class="pn-sp"></div><div id="facts"></div>
-     <div class="pn-b"><button type="button" id="night">${icon('moon')}<span>Movie night</span></button><button type="button" class="ib" id="term" aria-label="Terminal">${icon('terminal')}</button><button type="button" class="ib" id="gear" aria-label="Settings for this tablet">${icon('gear')}</button></div></div>
+     <div class="pn-b"><button type="button" id="night">${icon('moon')}<span>Movie night</span></button><div class="pn-g">${FS.can ? '<button type="button" class="ib" id="full"></button>' : ''}<button type="button" class="ib" id="term" aria-label="Terminal">${icon('terminal')}</button><button type="button" class="ib" id="gear" aria-label="Settings for this tablet">${icon('gear')}</button></div></div></div>
    <main class="pn-r">
     ${tile('cpu', 'Processor', `<div class="p-top"><div class="big"><span id="cpu-n">0</span><small>%</small></div><div class="cores" id="cores" aria-hidden="true"></div><div class="p-f" id="tmp"><div class="big m"><span id="tmp-n">–</span><small>°C</small></div><p class="cap" id="tmp-w"></p></div></div><p class="cap p-cap" id="cpu-c">&nbsp;</p><div class="b-live" id="cpu-live"></div>`, '<span id="cpu-name"></span>')}
     ${tile('mem', 'Memory', `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42"/><circle class="on" id="mem-ring" cx="50" cy="50" r="42" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="big s"><span id="mem-n">0</span><small>%</small></div></div><p class="cap" id="mem-c">&nbsp;</p>`)}
@@ -75,6 +76,7 @@ function build() {
   $('#cpu-n')._v = $('#mem-n')._v = 0;  // the gauges run up from zero
   PG.clear(); SEEN = null; tick(true);
   $('#gear').onclick = settings; $('#term').onclick = terminal; $('#night').onclick = movieNight;
+  const fb = $('#full'); if (fb) { fullIcon(fb); fb.onclick = () => fullScreen(!FS.on()); }
   cpuLive = live($('#cpu-live'), {colors: ['var(--s1)'], max: 100}); netLive = live($('#net-live'), {colors: ['var(--s1)', 'var(--s2)'], floor: 50000});
   // One movement: the logo grows out of the way while everything settles into its place.
   const b = $('#boot'); if (b) { b.style.pointerEvents = 'none'; anim(b, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'scale(1.5)'}], {duration: 420, easing: 'cubic-bezier(.4,0,.6,1)'}, {fill: 'both'}).then(() => b.remove()); }
@@ -260,13 +262,50 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (prefs.awake !== false) keepAwake(); if (mode === 'dash') poll(); } });
 document.addEventListener('click', () => { if (!wake && prefs.awake !== false) keepAwake(); }, {once: true});
 
+// ------------------------------------------------------------- full screen
+/* A browser only lets a page take the whole screen right after a touch. So the choice is remembered: after a restart, an update, or
+   when the tablet itself ended it (screen off, another app), the next touch anywhere brings it back. */
+async function fullScreen(on, quiet) {
+  prefs.full = on; savePrefs(); if (on === FS.on()) return;
+  const f = on ? html.requestFullscreen || html.webkitRequestFullscreen : document.exitFullscreen || document.webkitExitFullscreen;
+  try { await f.call(on ? html : document, ...(on && html.requestFullscreen ? [{navigationUI: 'hide'}] : [])); }
+  catch (e) { if (!quiet) { prefs.full = false; savePrefs(); toast('This browser doesn’t allow full screen here.', true); } }
+}
+function fullIcon(b) {
+  const on = FS.on(); if (b._on === on) return; const first = b._on === undefined; b._on = on;
+  b.innerHTML = icon(on ? 'small' : 'full'); b.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
+  if (!first) anim(b.firstElementChild, [{opacity: 0, transform: `scale(${on ? 1.6 : .4})`}, {opacity: 1, transform: 'none'}], 'bouncy');
+}
+function onFull() {
+  const b = $('#full'), s = $('dialog input[name=full]'), p = $('.pn'); if (b) fullIcon(b); if (s) s.checked = FS.on();
+  if (p) anim(p, [{opacity: .15, transform: `scale(${FS.on() ? .97 : 1.02})`}, {opacity: 1, transform: 'none'}], 'smooth');   // the page gets a new size: that happens unseen
+  if (FS.on() || !prefs.full) return;
+  // Ended with the tablet's own gesture: then it stays off. Ended because the screen went dark or another app came up: it comes back.
+  const at = Date.now(); setTimeout(() => { if (!FS.on() && !document.hidden && Math.abs(at - FS.seen) > 1500) { prefs.full = false; savePrefs(); } }, 900);
+}
+if (FS.can) {
+  document.addEventListener('fullscreenchange', onFull); if (!('onfullscreenchange' in document)) document.addEventListener('webkitfullscreenchange', onFull);
+  document.addEventListener('visibilitychange', () => { FS.seen = Date.now(); });
+  document.addEventListener('click', e => { if (prefs.full && !FS.on() && e.isTrusted && !e.target.closest('#full,[name=full]')) fullScreen(true, true); }, true);
+}
+// A new size (full screen, the tablet turned): everything fits again at once. How much fits in a tile depends on what gives way on the
+// left, and the other way round, so it is drawn until nothing changes any more.
+let sized = 0;
+function resized() {
+  if (!DATA || mode !== 'dash' || !$('.pn')) return;
+  for (let i = 0, was = ''; i < 5; i++) { render(DATA); const now = [$('.pn').className, $$('.hw').length, $$('#vols .vol').length].join(); if (now === was) break; was = now; }
+}
+addEventListener('resize', () => { cancelAnimationFrame(sized); sized = requestAnimationFrame(resized); });
+
 // ----------------------------------------------------------------- settings
 function settings() {
-  const T = window.StratumThemes, fsOK = document.fullscreenEnabled || document.webkitFullscreenEnabled, full = document.fullscreenElement || document.webkitFullscreenElement, can = 'wakeLock' in navigator;
+  const T = window.StratumThemes, can = 'wakeLock' in navigator;
   const look = () => { const n = (T.list.find(t => t.id === T.get()) || {}).name || ''; return T.deviceOnly() ? `${n}, only here` : `${n}, the same as all devices`; };
   const d = modal(`<h2>This tablet</h2>${X}<div class="p-set">
-    ${fsOK ? `<div class="p-row"><span><b>Full screen</b></span><button type="button" class="sm" data-a="fs">${full ? 'Leave' : 'Turn on'}</button></div>` : ''}
+    ${FS.can ? toggle('full', 'Full screen', FS.on(), 'Hides the address bar and the tablet’s own bars. If the tablet has been restarted, touch the screen once and it’s back.')
+      : '<div class="p-row"><span><b>Full screen</b><small>This browser can’t do it from a page. Choose Add to Home screen in its menu, and open Stratum from there.</small></span></div>'}
     <div class="p-row"><span><b>Look</b><small>${esc(look())}</small></span><button type="button" class="sm" data-a="look">Change…</button></div>
+    <div class="p-row"><span><b>Click sounds</b><small>${Click.choice() === 'look' ? `Match the look, now ${Click.name(Click.real('look'))}` : Click.name(Click.choice())}</small></span><button type="button" class="sm" data-a="snd">Change…</button></div>
     <div class="p-row"><span><b>At night</b><small>From 23 to 7</small></span>${seg('night', [['dim', 'Dimmed'], ['light', 'Status light'], ['off', 'As by day']], prefs.night, 'At night')}</div>
     <div class="p-row"><span><b>Status light</b><small>The whole screen glows green, yellow or red.</small></span><button type="button" class="sm" data-a="light">Show now</button></div>
     ${toggle('speak', 'Say new alerts out loud', prefs.speak, 'At night only the serious ones.')}
@@ -275,25 +314,25 @@ function settings() {
     <div class="p-row"><span><b>Stratum ${esc(DATA ? DATA.version : '')}</b></span><button type="button" class="sm soft-red" data-a="bye">Disconnect…</button></div></div>`, {from: $('#gear')});
   segs(d, v => { prefs.night = v; savePrefs(); lightSnooze = 0; tick(); });
   d.addEventListener('change', async e => {
-    const n = e.target.name, on = e.target.checked; if (!n) return; prefs[n] = on; savePrefs();
+    const n = e.target.name, on = e.target.checked; if (!n) return; if (n === 'full') return fullScreen(on); prefs[n] = on; savePrefs();
     if (n === 'speak' && on && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('New alerts will be read out loud.'));
     if (n === 'nowfull') nowSnooze = 0;
     if (n === 'awake') { if (on) toast(await keepAwake() ? 'The screen stays on' : 'This browser doesn’t allow it', !wake); else if (wake) wake.release(); }
   });
   d.addEventListener('click', async e => {
     const a = (e.target.closest('[data-a]') || {dataset: {}}).dataset.a; if (!a) return;
-    if (a === 'fs') { d.done(); if (full) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (html.requestFullscreen || html.webkitRequestFullscreen).call(html); }
     if (a === 'light') { d.done(); lightForced = true; lightSnooze = 0; ambient(); }
     if (a === 'look') { d.done(); looks(); }
+    if (a === 'snd') { d.done(); Click.choose({title: 'Click sounds', top: X, now: {sound: Click.choice(), loud: Click.loud()}, save: Click.save, note: 'Only on this tablet, and never during movie night.'}); }
     if (a === 'bye') { d.done(); if (await sure('Disconnect this tablet?', 'It forgets the server. To use it again you connect it with a new code.', 'Disconnect')) { localStorage.removeItem(TOKEN_KEY); token = ''; DATA = null; pair(); } }
   });
 }
 function looks() {
   const T = window.StratumThemes, sw = t => `<span class="p-sw">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>`, name = id => (T.list.find(t => t.id === id) || {}).name || id;
   const d = modal(`<h2>Look</h2>${X}<div id="p-looks"></div>`);
-  const draw = () => morph($('#p-looks', d), `<div class="opts" role="radiogroup" aria-label="Look">${[['', 'The same as all devices', `Now ${name(T.server())}`, T.list.find(t => t.id === T.server())], ...T.list.map(t => [t.id, t.name, t.about, t])].map(([v, t, n, th]) =>
+  const draw = () => morph($('#p-looks', d), `<div class="opts" role="radiogroup" aria-label="Look" data-quiet>${[['', 'The same as all devices', `Now ${name(T.server())}`, T.list.find(t => t.id === T.server())], ...T.list.map(t => [t.id, t.name, t.about, t])].map(([v, t, n, th]) =>
     `<button type="button" class="clear opt" role="radio" data-key="${v || 'all'}" aria-checked="${v ? T.deviceOnly() && T.get() === v : !T.deviceOnly()}" data-v="${v}">${sw(th)}<span class="grow"><b>${esc(t)}</b><small>${esc(n)}</small></span>${icon('check')}</button>`).join('')}</div>`);
-  draw(); d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { T.setDevice(b.dataset.v); draw(); } });
+  draw(); d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { T.setDevice(b.dataset.v); draw(); Click.play('go'); } });
 }
 if (window.StratumThemes) StratumThemes.onChange(() => { $('meta[name=theme-color]').content = getComputedStyle(html).backgroundColor; PG.clear(); if (DATA && $('.pn')) requestAnimationFrame(() => render(DATA)); });
 

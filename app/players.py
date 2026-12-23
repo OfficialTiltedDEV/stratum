@@ -52,7 +52,8 @@ class Players:
         for t in self._tvs():
             st = dict(self.status.get(t["id"]) or {})
             st["online"] = now - st.get("t", 0) < 40
-            out.append({"id": t["id"], "name": t["name"], "created": t["created"], "status": st})
+            sound, loud = self.sound(t["id"])
+            out.append({"id": t["id"], "name": t["name"], "created": t["created"], "status": st, "sound": sound, "loud": loud})
         return out
 
     def new_setup_code(self, name, user=""):
@@ -112,6 +113,19 @@ class Players:
 
     def name(self, tv_id):
         return next((t["name"] for t in self._tvs() if t["id"] == tv_id), None)
+
+    def sound(self, tv_id):
+        """Click sounds for the remote: which style ("look": the one that goes with the look) and how loud."""
+        t = next((t for t in self._tvs() if t["id"] == tv_id), {})
+        return t.get("sound") or "look", t.get("loud") or "normal"
+
+    def set_sound(self, tv_id, sound, loud):
+        with self.store.lock:
+            t = next((t for t in self._tvs() if t["id"] == tv_id), None)
+            if not t:
+                raise PlayerError("That TV isn’t set up any more.")
+            t["sound"], t["loud"] = sound, loud
+            self.store.config.save()
 
     # -------------------------------------------------------------- commands
     def send(self, tv_id, cmd):

@@ -73,13 +73,13 @@ function place(jump) {
   const r = row(); if (!r) return;
   const n = r.wide ? FIT.w : FIT.p, box = $('#rows'), end = Math.max(0, r.list.length - n);
   r.x = clamp(clamp(r.x, r.c - n + 2, r.c - 1), 0, end);
-  if (jump) html.classList.add('still');
+  if (jump) box.classList.add('still');   // only these rows: everything else on the page may be moving
   r.strip.style.transform = `translateX(${-r.x * (r.wide ? STEP.w : STEP.p)}rem)`;
   box.style.transform = `translateY(${-r.y}px)`;
   ROWS.forEach((o, i) => { o.el.classList.toggle('past', i < R); o.el.classList.toggle('off', i > R + 2 || i < R - 1); });
   ROWS.slice(Math.max(0, R - 1), R + 3).forEach(o => { const m = o.wide ? 5 : 8; o.cards.slice(Math.max(0, o.x - 3), o.x + m + 3).forEach(c => { const g = $('img[data-src]', c); if (g) { g.src = g.dataset.src; g.removeAttribute('data-src'); } }); });
   mark(); about(r.list[r.c]);
-  if (jump) { void box.offsetHeight; html.classList.remove('still'); }
+  if (jump) { void box.offsetHeight; box.classList.remove('still'); }
 }
 let HIT = null;
 function mark() {
@@ -253,7 +253,7 @@ const tiles = () => $$('#over .v>.card').filter(e => !e.hidden);
 function pick(id) { AT = id; $$('#over .card').forEach(e => e.classList.toggle('on', zone === 'content' && e.dataset.v === id)); }
 function overKey(k) {
   const all = tiles(), me = all.find(e => e.dataset.v === AT);
-  if (k === 'back') return toTabs(); if (!me) return pick(all[0].dataset.v);
+  if (k === 'back') return toTabs(); if (!me) return all.length ? pick(all[0].dataset.v) : k === 'up' ? toTabs() : undefined;
   if (k === 'enter') return more(AT === 'gpu' && !(DATA.gpus || []).length ? 'cpu' : AT === 'gpu' ? 'hw' : AT, me);
   const a = me.getBoundingClientRect(), mid = r => [r.left + r.width / 2, r.top + r.height / 2], [x, y] = mid(a);
   const best = all.filter(e => e !== me).map(e => { const r = e.getBoundingClientRect(), [u, v] = mid(r); return {e, r, dx: u - x, dy: v - y}; })
@@ -277,18 +277,25 @@ function moreKey(k) {
    list moves under it. */
 const FM = {share: '', path: '', list: null, i: 0, s: 0, els: new Map(), t: 0, busy: false}, SEE = 9, LINE = 4.4;
 const full = e => joinPath(FM.path, e.name);
+const readDir = async (share, path) => { const d = await call('api/tv/files?' + qs({share, path})); return {path: d.path || '', list: share ? d.entries : d.shares.map(x => ({name: x.name, dir: true, top: true, free: x.free, total: x.total}))}; };
+const listBox = () => (FM.list.length ? '<i class="fm-on"></i><div class="fm-in"></div>' : `<div class="fm-e">${icon('folder')}<b>This folder is empty</b></div>`);
+// This page is open for weeks. When you come back to a folder it is read again, so what was added since is there.
+async function again() {
+  const {share, path} = FM; let d; if (FM.busy) return; try { d = await readDir(share, path); } catch (e) { return; }
+  if (FM.busy || FM.share !== share || FM.path !== path || JSON.stringify(d.list) === JSON.stringify(FM.list)) return;
+  const on = (FM.list[FM.i] || {}).name, n = d.list.findIndex(x => x.name === on), i = clamp(n < 0 ? FM.i : n, 0, Math.max(0, d.list.length - 1));
+  Object.assign(FM, {list: d.list, i, els: new Map()}); $('.fm-l').innerHTML = listBox(); rowsHere(true);
+}
 async function openDir(share, path, name = '', way = 1) {
   if (FM.busy) return; FM.busy = true;
   const slow = setTimeout(() => $('#files').classList.add('slow'), 350);
   try {
-    const d = await call('api/tv/files?' + qs({share, path}));
-    Object.assign(FM, {share, path: d.path || '', list: share ? d.entries : d.shares.map(x => ({name: x.name, dir: true, top: true, free: x.free, total: x.total})), els: new Map()});
+    Object.assign(FM, {share, ...(await readDir(share, path)), els: new Map()});
     FM.i = Math.max(0, name ? FM.list.findIndex(x => x.name === name) : 0);
-    const f = $('#files'), at = [share && 'Files', ...(FM.path ? [share, ...FM.path.split('/')] : [share])].filter(Boolean), title = at.pop() || 'Files', first = !f.firstElementChild;
-    f.innerHTML = `<header class="fm-h"><p class="cut">${at.map(esc).join(icon('right'))}&nbsp;</p><h1 class="cut">${esc(title)}</h1></header><div class="fm-l"><i class="fm-on"></i><div class="fm-in"></div></div><aside class="fm-p" id="fm-p"></aside>`;
-    if (!FM.list.length) $('.fm-l', f).innerHTML = `<div class="fm-e">${icon('folder')}<b>This folder is empty</b></div>`;
+    const f = $('#files'), at = [share && 'Files', ...(FM.path ? [share, ...FM.path.split('/')] : [share])].filter(Boolean), title = at.pop() || 'Files';
+    f.innerHTML = `<header class="fm-h"><p class="cut">${at.map(esc).join(icon('right'))}&nbsp;</p><h1 class="cut">${esc(title)}</h1></header><div class="fm-l">${listBox()}</div><aside class="fm-p" id="fm-p"></aside>`;
     rowsHere(true);
-    if (!first) [$('.fm-h', f), $('.fm-l', f)].forEach(e => anim(e, [{opacity: 0, transform: `translateX(${way * 5}rem)`}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 520}));
+    if (way) [$('.fm-h', f), $('.fm-l', f)].forEach(e => anim(e, [{opacity: 0, transform: `translateX(${way * 5}rem)`}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 520}));
   } catch (e) { toast(said(e), true); if (!FM.list) $('#files').innerHTML = `<header class="fm-h"><p>&nbsp;</p><h1>Files</h1></header>`; }
   clearTimeout(slow); $('#files').classList.remove('slow'); FM.busy = false;
 }
@@ -301,10 +308,10 @@ function rowsHere(jump) {
     FM.els.set(i, e); inn.append(e);
   }
   FM.els.forEach((e, i) => { if (i < s - 40 || i > s + SEE + 40) { e.remove(); FM.els.delete(i); } else e.classList.toggle('on', i === FM.i && zone === 'content'); });
-  if (jump) html.classList.add('still');
+  const box = $('.fm-l'); if (jump) box.classList.add('still');
   inn.style.transform = `translateY(${-s * LINE}rem)`; on.style.transform = `translateY(${(FM.i - s) * LINE}rem)`; on.classList.toggle('on', zone === 'content');
-  if (jump) { void inn.offsetHeight; html.classList.remove('still'); }
-  $('.fm-l').classList.toggle('up', s > 0); $('.fm-l').classList.toggle('dn', s + SEE < n);
+  if (jump) { void inn.offsetHeight; box.classList.remove('still'); }
+  box.classList.toggle('up', s > 0); box.classList.toggle('dn', s + SEE < n);
   preview();
 }
 function preview() {
@@ -364,18 +371,34 @@ function lookKey(k) {
 const TABS = ['films', 'over', 'files'];
 function drawTabs(jump) {
   const t = $('#tabs'); if (!t) return; const on = $(`[data-tab=${tab}]`, t), i = $('i', t);
-  if (jump) html.classList.add('still');
+  if (jump) t.classList.add('still');
   $$('span', t).forEach(s => s.classList.toggle('on', s === on)); t.classList.toggle('on', zone === 'tabs');
   i.style.transform = `translateX(${on.offsetLeft}px)`; i.style.width = on.offsetWidth + 'px';
-  if (jump) { void t.offsetHeight; html.classList.remove('still'); }
+  if (jump) { void t.offsetHeight; t.classList.remove('still'); }
 }
-function show(t) {
-  const way = TABS.indexOf(t) - TABS.indexOf(tab); tab = t; html.dataset.tab = t; drawTabs();
-  TABS.forEach(x => { $('#' + x).hidden = x !== t; });
-  if (t === 'over') { drawOver(); stats(); }
-  if (t === 'files' && !FM.list) openDir('', '');
+/* From one page to the next. The page you leave goes at once, so a press is answered at once. The page that comes is first drawn
+   where nobody sees it: a Raspberry Pi needs a moment for all the covers. Then it moves in, so nothing of the movement is lost. */
+const PARTS = {films: ['#hero', '.t-rows'], over: ['#v-al', '.v'], files: ['.fm-h', '.fm-l', '.fm-p']};
+const parts = t => PARTS[t].map(s => $(s, $('#' + t))).filter(Boolean);
+const drawn = () => Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), sleep(600)]);
+const away = t => {
+  const e = $('#' + t); if (!e) return; e.hidden = true;
+  [e, ...parts(t)].forEach(x => x.getAnimations().forEach(a => { if (!(window.CSSTransition && a instanceof CSSTransition)) a.cancel(); }));
+};
+let TURN = 0;
+async function show(t) {
+  const was = tab, way = Math.sign(TABS.indexOf(t) - TABS.indexOf(was)), me = ++TURN; if (!way) return;
+  tab = t; html.dataset.tab = t; TABS.forEach(x => { if (x !== was) away(x); }); drawTabs(); mark();
+  anim($('#' + was), [{opacity: 1, translate: '0 0'}, {opacity: 0, translate: `${-way * 4}rem 0`}], {duration: 150, easing: 'linear'}, {fill: 'both'}).then(() => { if (tab !== was) away(was); });
+  if (t === 'films') anim($('#art'), {translate: [`${way * 4}rem 0`, '0 0']}, 'smooth', {duration: 900});   // the large picture comes along, a little slower
+  await drawn(); if (me !== TURN) return;
+  $('#' + t).hidden = false;
   if (t === 'films') { measure(); place(true); }
-  if (way) anim($('#' + t), [{opacity: 0, transform: `translateX(${way * 6}rem)`}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 560});
+  if (t === 'over') { drawOver(); if (CPU) pick(AT || (zone === 'content' ? 'cpu' : '')); stats(); }
+  if (t === 'files') { if (FM.list) { rowsHere(true); again(); } else { FM.first = FM.first || openDir('', '', '', 0); await FM.first; FM.first = null; } }
+  if (me !== TURN) return;
+  const run = parts(t).map((e, n) => anim(e, [{opacity: .01, translate: `${way * (6 + n * 3)}rem 0`}, {opacity: 1, translate: '0 0'}], 'smooth', {delay: n * 45, duration: 640}).animation).filter(Boolean);
+  run.forEach(a => a.pause()); await drawn(); if (me === TURN) run.forEach(a => a.play());
 }
 function toTabs() { zone = 'tabs'; drawTabs(); mark(); if (tab === 'files') rowsHere(); if (tab === 'over') pick(AT); }
 function toPage() { zone = 'content'; drawTabs(); mark(); if (tab === 'files' && FM.list) rowsHere(); if (tab === 'over' && DATA) pick(AT || 'cpu'); }
@@ -499,8 +522,8 @@ async function remote() {
       const d = await call('api/tv/keys?after=' + last + '&v=' + encodeURIComponent(VER));
       if (VER && d.server && d.server !== VER && ['home', 'saver'].includes(mode)) return location.reload();   // the server was updated: this page too
       if (d.server && (d.server !== VER || d.pi !== PI)) { VER = VER || d.server; PI = d.pi; $('#ver').textContent = `${VER}${PI ? `, Pi ${PI}` : ''}`; const v = $('.in-v'); if (v) v.textContent = `Version ${VER}`; }
-      if (last >= 0) d.keys.forEach(x => onKey(x.key));
-      last = d.last;
+      const keys = last >= 0 ? d.keys : []; last = d.last;
+      for (const x of keys) try { onKey(x.key); } catch (e) { console.error(e); }   // one press that goes wrong never holds up the next
     } catch (e) { if (e.status === 401) return unknown(); await sleep(3000); }
   }
 }
