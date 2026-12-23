@@ -255,7 +255,8 @@ function anim(el, frames, how = 'snappy', extra = {}) {
     if (!list || (Array.isArray(list) && !list.some(f => 'opacity' in f))) return Promise.resolve();
     frames = list; o = {fill: o.fill, duration: 120, easing: 'linear'};
   }
-  const a = el.animate(frames, o);
+  const a = el.animate(frames, o), end = a.effect.getComputedTiming().endTime;
+  if (isFinite(end)) setTimeout(() => { if (a.playState === 'running') a.finish(); }, end + 1500);   // with the TV off nothing is drawn, and it would never end
   return Object.assign(a.finished.catch(() => {}), {animation: a});
 }
 // Close a row or card: it fades while the ones below move up.

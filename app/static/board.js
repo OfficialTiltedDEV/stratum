@@ -63,7 +63,7 @@ function hours(e) {
 function roll(els, t, first) {
   els.forEach((el, i) => {
     if (el.dataset.d === t[i]) return;
-    const old = el.firstElementChild, n = document.createElement('span'); n.textContent = el.dataset.d = t[i]; el.append(n);
+    const gone = [...el.children], old = gone.pop(), n = document.createElement('span'); n.textContent = el.dataset.d = t[i]; gone.forEach(x => x.remove()); el.append(n);   // never more than one old digit
     if (!old) return; if (first || calm.matches || document.hidden) return old.remove();
     old.className = 'old'; anim(old, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-34%) scale(.94)'}], {duration: 260, easing: 'ease-in'}, {fill: 'both'}).then(() => old.remove());
     anim(n, [{opacity: 0, transform: 'translateY(40%) scale(.94)'}, {opacity: 1, transform: 'none'}], 'smooth', {delay: 90, duration: 700});

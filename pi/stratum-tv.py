@@ -28,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "3.1.0"  # same number as the server release
+VERSION = "3.1.1"  # same number as the server release
 CONFIG = os.environ.get("STRATUM_TV_CONFIG", "/etc/stratum-tv.json")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFS = os.path.join(os.path.expanduser("~"), ".stratum-tv-player.json")  # subtitle/sound choices
