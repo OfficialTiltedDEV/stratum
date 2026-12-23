@@ -132,7 +132,7 @@ def receive_upload(base, folder, name, stream, length):
 def delete(path):
     if os.path.basename(path.rstrip("/")) == "lost+found":
         raise PathError(403, "lost+found belongs to the disk itself (Linux uses it to repair files after a crash). "
-                             "It's empty, takes no space and can't be deleted.")
+                             "It’s empty, takes no space and can’t be deleted.")
     try:
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path)
@@ -142,7 +142,7 @@ def delete(path):
         bad = e.filename or path
         inside = os.path.relpath(bad, os.path.dirname(path.rstrip("/"))) if bad else ""
         raise PathError(403, f"No permission to delete “{inside}”: it belongs to another user. "
-                             "An admin can fix it with Disks → Fix permissions.")
+                             "An admin can fix it on the Disks page: press … and choose Fix permissions.")
 
 
 def walk_files(path):

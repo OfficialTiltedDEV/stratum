@@ -127,6 +127,7 @@ def main():
     except StoreError as e:
         sys.exit(str(e))
 
+    store.keep_sessions()
     sampler = Sampler()
     threading.Thread(target=sampler.run, daemon=True).start()
     library = media.Library(store)
@@ -170,6 +171,8 @@ def main():
     threading.Thread(target=app.history.run, daemon=True).start()
     app.meta = meta
     now.external_source = lambda: web.external_playing(app) + app.players.now_items()
+    busy = lambda: now.is_movie_night() or bool(now.current())
+    threading.Thread(target=media.fill_stills, args=(library, store, busy), daemon=True).start()
     httpd = web.serve(app, args.host, args.port)
     print(f"Stratum {VERSION} on http://{args.host}:{args.port}  (data: {store.dir})", flush=True)
     if not media.FFMPEG:

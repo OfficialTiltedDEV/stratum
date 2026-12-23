@@ -15,6 +15,7 @@ import time
 
 PBKDF2_ITERATIONS = 310_000
 SESSION_DAYS = 30
+MAX_SESSIONS = 200
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 SERVICE_RE = re.compile(r"^[A-Za-z0-9_.@:-]{1,100}$")
 MIN_PASSWORD = 8
@@ -83,7 +84,9 @@ class Store:
         self.config = JsonFile(os.path.join(self.dir, "config.json"), self._default_config)
         self.users = JsonFile(os.path.join(self.dir, "users.json"), dict)
         self.progress = JsonFile(os.path.join(self.dir, "progress.json"), dict)
-        self.sessions = {}      # sha256(token) -> {"user", "expires"}
+        self.sessions = {}      # sha256(token) -> {"user", "pw", "expires", ...}
+        self.sessions_file = None   # set by keep_sessions()
+        self.sessions_saved = 0
         self.failures = {}      # ip -> [timestamps]
         self.pairings = {}      # secret -> pending display-panel pairing
         if not os.path.exists(self.config.path):
@@ -124,9 +127,9 @@ class Store:
     def add_user(self, name, password, admin=False, readonly=False):
         with self.lock:
             if not USERNAME_RE.match(name or ""):
-                raise StoreError("Usernames use letters, digits, dot, dash or underscore (max 32).")
+                raise StoreError("Use letters, numbers, dots or dashes in the name. No spaces, and at most 32 characters.")
             if name in self.users.data:
-                raise StoreError("That user already exists.")
+                raise StoreError("Someone already has that name. Choose another one.")
             self._check_password_rules(password)
             self.users.data[name] = {"password": hash_password(password), "admin": bool(admin),
                                      "readonly": bool(readonly)}
@@ -136,15 +139,16 @@ class Store:
         with self.lock:
             u = self.users.data.get(name)
             if not u:
-                raise StoreError("No such user.")
+                raise StoreError("That person isn’t here any more. Reload the page.")
             if admin is False and u.get("admin") and self._admin_count() <= 1:
-                raise StoreError("There must be at least one admin.")
+                raise StoreError("Someone has to be admin. Make another person admin first.")
+            if password is not None:
+                self._check_password_rules(password)
             if admin is not None:
                 u["admin"] = bool(admin)
             if readonly is not None:
                 u["readonly"] = bool(readonly)
             if password is not None:
-                self._check_password_rules(password)
                 u["password"] = hash_password(password)
                 self.drop_sessions(name)
             self.users.save()
@@ -153,9 +157,9 @@ class Store:
         with self.lock:
             u = self.users.data.get(name)
             if not u:
-                raise StoreError("No such user.")
+                raise StoreError("That person isn’t here any more. Reload the page.")
             if u.get("admin") and self._admin_count() <= 1:
-                raise StoreError("You can't delete the last admin.")
+                raise StoreError("This is the only admin. Make another person admin first.")
             del self.users.data[name]
             self.users.save()
             self.drop_sessions(name)
@@ -168,7 +172,7 @@ class Store:
     @staticmethod
     def _check_password_rules(password):
         if not isinstance(password, str) or len(password) < MIN_PASSWORD:
-            raise StoreError(f"Passwords need at least {MIN_PASSWORD} characters.")
+            raise StoreError(f"Use at least {MIN_PASSWORD} characters in the password.")
 
     def verify(self, name, password):
         u = self.users.data.get(name or "")
@@ -178,6 +182,38 @@ class Store:
         return check_password(password or "", u["password"])
 
     # --------------------------------------------------------------- sessions
+    #
+    # The server keeps them in sessions.json, so an update or a restart signs nobody out. The cookie itself is never
+    # stored, only a hash of it. Each one also remembers which password it was made with: a new password ends it, even
+    # when it was changed from the terminal.
+
+    def keep_sessions(self):
+        """Read the saved sign-ins, and save them from now on. Only the server does this, not the terminal commands."""
+        path = os.path.join(self.dir, "sessions.json")
+        with self.lock:
+            try:
+                f = JsonFile(path, dict)
+                f.data = {k: s for k, s in f.data.items() if self._alive(s)}
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+                print(f"could not read the saved sign-ins, everybody has to sign in again: {e}", flush=True)
+                f = JsonFile.__new__(JsonFile)
+                f.path, f.default, f.mtime, f.data = path, dict, None, {}
+            self.sessions, self.sessions_file, self.sessions_saved = f.data, f, time.time()
+
+    def _save_sessions(self):
+        if self.sessions_file:
+            self.sessions_saved = time.time()
+            try:
+                self.sessions_file.save()
+            except OSError as e:  # a full disk must not keep anybody out
+                print(f"could not save the sign-ins: {e}", flush=True)
+
+    def _password_mark(self, name):
+        u = self.users.data.get(name)
+        return hashlib.sha256(u["password"]["hash"].encode()).hexdigest()[:16] if u else None
+
+    def _alive(self, s):
+        return s["expires"] > time.time() and s["pw"] == self._password_mark(s["user"])
 
     @staticmethod
     def _key(token):
@@ -187,8 +223,13 @@ class Store:
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         with self.lock:
-            self.sessions[self._key(token)] = {"user": name, "ip": ip, "device": device, "created": now, "seen": now,
-                                               "expires": time.time() + SESSION_DAYS * 86400}
+            for k in [k for k, s in self.sessions.items() if not self._alive(s)]:
+                del self.sessions[k]
+            for k in sorted(self.sessions, key=lambda k: self.sessions[k]["seen"])[:-(MAX_SESSIONS - 1)]:
+                del self.sessions[k]
+            self.sessions[self._key(token)] = {"user": name, "pw": self._password_mark(name), "ip": ip, "device": device,
+                                               "created": now, "seen": now, "expires": now + SESSION_DAYS * 86400}
+            self._save_sessions()
         return token
 
     def session_user(self, token, ip=None):
@@ -198,19 +239,21 @@ class Store:
             s = self.sessions.get(self._key(token))
             if not s:
                 return None
-            if s["expires"] < time.time():
+            if not self._alive(s):
                 del self.sessions[self._key(token)]
+                self._save_sessions()
                 return None
             if ip:
                 s["ip"], s["seen"] = ip, int(time.time())
+                if time.time() - self.sessions_saved > 600:
+                    self._save_sessions()
             return self.get_user(s["user"])
 
     def list_sessions(self, current=None):
         me = self._key(current or "")
         with self.lock:
-            now = time.time()
             return sorted(({"id": k[:16], "me": k == me, **{f: s.get(f) for f in ("user", "ip", "device", "created", "seen")}}
-                           for k, s in self.sessions.items() if s["expires"] > now), key=lambda s: (not s["me"], -s["seen"]))
+                           for k, s in self.sessions.items() if self._alive(s)), key=lambda s: (not s["me"], -s["seen"]))
 
     def end_sessions(self, ids=None, keep_token=None):
         """Sign out the given session ids, or every session except keep_token."""
@@ -219,17 +262,23 @@ class Store:
             gone = [k for k in self.sessions if k != keep and (ids is None or k[:16] in ids)]
             for k in gone:
                 del self.sessions[k]
+            if gone:
+                self._save_sessions()
         return len(gone)
 
     def end_session(self, token):
         with self.lock:
-            self.sessions.pop(self._key(token or ""), None)
+            if self.sessions.pop(self._key(token or ""), None):
+                self._save_sessions()
 
     def drop_sessions(self, name, keep_token=None):
         keep = self._key(keep_token) if keep_token else None
         with self.lock:
-            for k in [k for k, s in self.sessions.items() if s["user"] == name and k != keep]:
+            gone = [k for k, s in self.sessions.items() if s["user"] == name and k != keep]
+            for k in gone:
                 del self.sessions[k]
+            if gone:
+                self._save_sessions()
 
     def login_allowed(self, ip):
         now = time.time()
@@ -266,19 +315,21 @@ class Store:
 
     def set_config(self, shares, services):
         clean, names = [], set()
+        had = {x["path"] for x in self.config.data.get("shares") or []}
         for s in shares:
             name = (s.get("name") or "").strip()
             path = (s.get("path") or "").strip()
             if not valid_share_name(name):
-                raise StoreError(f"Invalid share name: {name!r}")
+                raise StoreError(f"“{name}” can’t be used as a name. Leave out / and \\ and use at most 64 characters." if name
+                                 else "Give the folder a name.")
             if name.lower() in names:
-                raise StoreError(f"Two shares are called {name!r}.")
+                raise StoreError(f"Two folders are called “{name}”. Give one of them another name.")
             names.add(name.lower())
             if not os.path.isabs(path):
-                raise StoreError(f"Share {name!r}: the path must start with /")
-            if not os.path.isdir(path):
-                raise StoreError(f"Share {name!r}: folder {path} does not exist "
-                                 "(or the server can't see it).")
+                raise StoreError(f"Type the whole folder for “{name}”, starting with /. For example /srv/films.")
+            # A folder that was already shared may be on a disk that is unplugged right now: keep it.
+            if not os.path.isdir(path) and os.path.normpath(path) not in had:
+                raise StoreError(f"Stratum can’t find {path}. Check the spelling, and that Stratum is allowed to open it.")
             allow = [a for a in (s.get("allow") or []) if isinstance(a, str) and a]
             clean.append({"name": name, "path": os.path.normpath(path),
                           "readonly": bool(s.get("readonly")), "media": bool(s.get("media")),
@@ -286,7 +337,7 @@ class Store:
         svc = [x.strip() for x in services if isinstance(x, str) and x.strip()]
         for x in svc:
             if not SERVICE_RE.match(x):
-                raise StoreError(f"Invalid service name: {x!r}")
+                raise StoreError(f"“{x}” isn’t a service. Type one name, like smbd or docker.")
         with self.lock:
             self.config.data["shares"] = clean
             self.config.data["services"] = svc
@@ -311,7 +362,7 @@ class Store:
     # --------------------------------------------------------- display panels
     #
     # A tablet opens /panel, which asks for a pairing. The tablet shows a 6-digit code; an admin
-    # approves it in Administration. The tablet then gets a token that can only read stats.
+    # approves it in Settings. The tablet then gets a token that can only read stats.
 
     def _panels(self):
         return self.config.data.setdefault("panels", [])
@@ -365,7 +416,7 @@ class Store:
                     p["token"] = token
                     p["expires"] = now + 120  # time for the tablet to collect it
                     return
-        raise StoreError("No tablet is waiting with that code. Codes expire after 10 minutes.")
+        raise StoreError("No screen is waiting with that code. A code works for 10 minutes: open the address on the screen again.")
 
     def panel_check(self, token):
         if not token:
@@ -381,6 +432,6 @@ class Store:
             panels = self._panels()
             keep = [p for p in panels if p["id"] != panel_id]
             if len(keep) == len(panels):
-                raise StoreError("No such panel.")
+                raise StoreError("That screen isn’t connected any more.")
             self.config.data["panels"] = keep
             self.config.save()

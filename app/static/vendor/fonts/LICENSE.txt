@@ -1,7 +1,8 @@
-Fonts bundled for Stratum's themes (Latin subset, WOFF2), all from Google Fonts and all licensed
+Fonts bundled for Stratum (Latin subset, WOFF2), all from Google Fonts and all licensed
 under the SIL Open Font License, Version 1.1 (https://openfontlicense.org):
 
   IBM Plex Mono      Copyright IBM Corp.
+  Inter              Copyright The Inter Project Authors (Rasmus Andersson)
   JetBrains Mono     Copyright The JetBrains Mono Project Authors
   Orbitron           Copyright The Orbitron Project Authors (Matt McInerney)
   Rajdhani           Copyright Indian Type Foundry

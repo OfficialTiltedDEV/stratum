@@ -7,6 +7,7 @@ The first scan is taken as the list of devices you already have.
 
 import ipaddress
 import os
+import re
 import socket
 import subprocess
 import shutil
@@ -108,6 +109,44 @@ def is_private_mac(mac):
         return False
 
 
+# What a device calls itself on the network says a lot: "iphone.home" is an iPhone, "DESKTOP-7QK" a Windows PC.
+# (pattern in the name, kind, what to call it). The first match counts.
+KINDS = (
+    (r"iphone", "phone", "An iPhone"),
+    (r"ipad", "tablet", "An iPad"),
+    (r"apple-?tv", "tv", "An Apple TV"),
+    (r"watch", "watch", "A smart watch"),
+    (r"mac-?book|imac|mac-?mini|mac-?studio|mac-?pro|^mac\b", "computer", "A Mac"),
+    (r"galaxy-?tab|\bsm-[tx]\d|\btab(let)?\b|kindle|fire-?hd", "tablet", "A tablet"),
+    (r"galaxy|\bsm-[a-z]\d|android|\bpixel|oneplus|redmi|xiaomi|huawei|\bhonor|nokia|\boppo|\bmoto\b|\bmobile?\b", "phone", "An Android phone"),
+    (r"\bphone\b|telefon", "phone", "A phone"),
+    (r"stratum-?tv", "tv", "A Stratum TV"),
+    (r"chromecast|google-?tv|fire-?tv|\baft[a-z]{1,2}\b|\bshield\b|bravia|webos|\blg.?.?tv|samsung.?tv|smart.?tv|\broku|\btv\b|tizen|viera", "tv", "A TV or streaming box"),
+    (r"playstation|\bps[345]\b|xbox|nintendo|steam-?deck", "console", "A games console"),
+    (r"raspberry|raspi|\brpi", "computer", "A Raspberry Pi"),
+    (r"\bdesktop-|\blaptop-|windows|\bwin1[01]|\bsurface", "computer", "A Windows PC"),
+    (r"thinkpad|\bpc\b|\bdell\b|lenovo|\basus|\bacer\b|laptop|desktop", "computer", "A PC"),
+    (r"printer|laserjet|officejet|deskjet|\bepson|\bcanon|\bbrother|\bbrw[0-9a-f]{6}|\bnpi[0-9a-f]{5}", "printer", "A printer"),
+    (r"sonos|homepod|google-?home|\bnest\b|\becho\b|alexa|speaker|soundbar", "speaker", "A speaker"),
+    (r"camera|\bcam\b|\bring-|doorbell|reolink|\barlo\b|\bwyze", "home", "A camera or doorbell"),
+    (r"\besp[-_]?(32|8266|[0-9a-f]{6})|shelly|tasmota|\btuya|\bhue\b|tradfri|\blifx|\bwled|\bkasa|\btapo|roborock|roomba|tibber|sensor|\bplug\b|\bbulb|vacuum",
+     "home", "A smart home device"),
+    (r"router|gateway|openwrt|unifi|\bfritz\b|\bap\b|access-?point|extender|repeater|fritz.?box|tp-?link|netgear|zyxel", "router", "A router or Wi-Fi point"),
+    (r"\bnas\b|synology|qnap|server|proxmox|debian|ubuntu", "server", "A server"),
+)
+
+
+def describe(dev):
+    """("phone", "An iPhone") for a device: from its own name, else from the name you gave it, else from its address."""
+    for name in ((dev.get("name") or "").split(".")[0], dev.get("label") or ""):
+        for pattern, kind, what in KINDS:
+            if name and re.search(pattern, name.lower()):
+                return kind, what
+    if dev.get("private_mac"):
+        return "phone", "A phone or tablet"  # they use a made-up hardware address on each Wi-Fi network
+    return "", "Unknown device"
+
+
 class Devices:
     def __init__(self, store):
         self.store = store
@@ -162,10 +201,16 @@ class Devices:
     def list(self):
         with self.lock:
             self.file.reload()
-            devs = list(self.file.data.get("devices", {}).values())
+            devs = [dict(v) for v in self.file.data.get("devices", {}).values()]
         now = time.time()
         for v in devs:
+            v["name"] = (v.get("name") or "").split(".")[0]  # "iphone.home": the router adds the ending
+        yours = {v["name"].lower() for v in devs if v.get("known", True) and v["name"]}
+        for v in devs:
+            # Phones make up a new address now and then, and look like a new device: say so.
+            v["again"] = bool(not v.get("known", True) and v.get("private_mac") and v["name"].lower() in yours)
             v["online"] = now - v.get("last_seen", 0) < SCAN_EVERY * 2.5
+            v["kind"], v["kind_name"] = describe(v)
         devs.sort(key=lambda v: (v.get("known", True), not v["online"], tuple(int(x) for x in v["ip"].split("."))))
         return devs
 

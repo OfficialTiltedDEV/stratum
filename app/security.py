@@ -19,9 +19,9 @@ from .store import JsonFile
 
 KEEP_EVENTS = 400
 MAX_FAILURES, WINDOW = 10, 3600   # wrong passwords from one address before it is blocked by itself
-PORT_NAMES = {22: "SSH (terminal)", 53: "DNS", 68: "DHCP (gets the server's address)", 80: "Website", 111: "NFS helper",
+PORT_NAMES = {22: "SSH (terminal)", 53: "DNS", 68: "DHCP (gets the server’s address)", 80: "Website", 111: "NFS helper",
               123: "Clock sync", 137: "Windows network drive", 138: "Windows network drive", 139: "Windows network drive",
-              445: "Windows network drive", 443: "Website (HTTPS)", 546: "DHCP (gets the server's address)", 631: "Printing",
+              445: "Windows network drive", 443: "Website (HTTPS)", 546: "DHCP (gets the server’s address)", 631: "Printing",
               1900: "TV media server (DLNA)", 2049: "NFS", 3702: "Windows network discovery", 5353: "Finds devices on the network",
               5355: "Finds devices on the network", 5357: "Windows network discovery", 8200: "TV media server (DLNA)",
               41641: "Tailscale"}
@@ -139,7 +139,7 @@ def firewall(data_dir):
     """Make the firewall match the block list. Only Stratum's own table is touched."""
     nft = shutil.which("nft") or "/usr/sbin/nft"
     if not os.path.exists(nft):
-        return "nftables isn't installed"
+        return "nftables isn’t installed"
     try:
         with open(os.path.join(data_dir, "security.json")) as f:
             blocks = json.load(f)["blocks"]
@@ -147,7 +147,7 @@ def firewall(data_dir):
     except FileNotFoundError:
         items = []
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return "the block list can't be read"
+        return "the block list can’t be read"
     own, now, sets = own_addresses(), time.time(), {4: [], 6: []}
     for ip, until in items:
         if not ip or protected(ip, own) or (until and until <= now + 1):

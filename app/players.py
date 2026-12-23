@@ -7,7 +7,7 @@ hours and only for that one file. mpv plays the original file (MKV, HEVC, 4K, su
 converted. The agent reports position and state every few seconds; Stratum saves it as the user's
 progress and shows it in Now playing.
 
-A TV is added by an admin (Administration -> TV players -> Add TV), which shows a one-time setup code
+A TV is added by an admin (Settings -> TVs and tablets -> Add a TV), which shows a one-time setup code
 that the Pi's installer exchanges for its own token. The same token lets its screen show the overview.
 """
 import hashlib
@@ -76,7 +76,7 @@ class Players:
             if not v:
                 self.failures.append(now)
         if not v or v["expires"] < time.time():
-            raise PlayerError("That setup code is wrong or has expired. Make a new one in Administration → TV players.")
+            raise PlayerError("That setup code is wrong or has expired. Make a new one in Stratum, under Settings, TVs and tablets.")
         token = secrets.token_urlsafe(32)
         tv_id = secrets.token_hex(4)
         with self.store.lock:
@@ -102,7 +102,7 @@ class Players:
             d["tvs"] = [t for t in d.get("tvs", []) if t["id"] != tv_id]
             d["panels"] = [p for p in d.get("panels", []) if p.get("tv") != tv_id]
             if len(d["tvs"]) == before:
-                raise PlayerError("No such TV")
+                raise PlayerError("That TV isn’t set up any more.")
             self.store.config.save()
         self.status.pop(tv_id, None)
 
@@ -116,9 +116,9 @@ class Players:
     # -------------------------------------------------------------- commands
     def send(self, tv_id, cmd):
         if not self.name(tv_id):
-            raise PlayerError("That TV doesn't exist (any more)")
+            raise PlayerError("That TV isn’t set up any more. Add it again in Settings, under TVs and tablets.")
         if time.time() - (self.status.get(tv_id) or {}).get("t", 0) > 40:
-            raise PlayerError("That TV isn't connected right now. Is the Pi switched on?")
+            raise PlayerError("That TV isn’t connected right now. Is its Raspberry Pi switched on?")
         with self.changed:
             q = self.queues.setdefault(tv_id, [])
             q.append(dict(cmd, n=secrets.token_hex(4)))
@@ -196,6 +196,6 @@ class Players:
                 continue
             out.append({"share": it["share"], "path": it["path"], "name": it["name"], "folder": os.path.dirname(it["path"]),
                         "kind": "video", "pos": st.get("pos", 0), "dur": st.get("dur", 0), "paused": st.get("paused", False),
-                        "user": it["user"], "via": "stratum tv", "device": f"{t['name']} · Stratum TV",
+                        "user": it["user"], "via": "stratum tv", "device": t["name"],
                         "started": st.get("started", time.time()), "external": True})
         return out

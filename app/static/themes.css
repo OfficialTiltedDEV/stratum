@@ -1,86 +1,140 @@
-/* Stratum themes. Chosen per device (Account page, tablet menu); stored in localStorage as "stratum.theme".
-   The default look needs no rules. Fonts are bundled (SIL Open Font License, see vendor/fonts/LICENSE.txt). */
-@font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/share-tech-mono-400.woff2) format("woff2")}
-@font-face{font-family:"Rajdhani";font-style:normal;font-weight:500;font-display:swap;src:url(vendor/fonts/rajdhani-500.woff2) format("woff2")}
-@font-face{font-family:"Rajdhani";font-style:normal;font-weight:700;font-display:swap;src:url(vendor/fonts/rajdhani-700.woff2) format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/jetbrains-mono-400.woff2) format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/fonts/jetbrains-mono-600.woff2) format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:800;font-display:swap;src:url(vendor/fonts/jetbrains-mono-800.woff2) format("woff2")}
-@font-face{font-family:"Orbitron";font-style:normal;font-weight:500;font-display:swap;src:url(vendor/fonts/orbitron-500.woff2) format("woff2")}
-@font-face{font-family:"Orbitron";font-style:normal;font-weight:700;font-display:swap;src:url(vendor/fonts/orbitron-700.woff2) format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/space-grotesk-400.woff2) format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:500;font-display:swap;src:url(vendor/fonts/space-grotesk-500.woff2) format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:700;font-display:swap;src:url(vendor/fonts/space-grotesk-700.woff2) format("woff2")}
-@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/ibm-plex-mono-400.woff2) format("woff2")}
-@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/fonts/ibm-plex-mono-600.woff2) format("woff2")}
-@font-face{font-family:"VT323";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/vt323-400.woff2) format("woff2")}
-@font-face{font-family:"Silkscreen";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/silkscreen-400.woff2) format("woff2")}
+/* Stratum's colours, type, corners and motion, one set for each theme. The website, the tablet and the TV all take
+   their look from here. Fonts are bundled (SIL Open Font License, see vendor/fonts/LICENSE.txt); the ones of the themes are
+   brought to the same visual size as the standard font (size-adjust). The theme is chosen in theme.js. */
+@font-face{font-family:"Inter V";src:url(vendor/fonts/inter-latin.woff2) format("woff2");font-weight:100 900;font-display:swap;
+ unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter V";src:url(vendor/fonts/inter-latin-ext.woff2) format("woff2");font-weight:100 900;font-display:swap;
+ unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Rajdhani W";src:url(vendor/fonts/rajdhani-500.woff2) format("woff2");font-weight:400 599;font-display:swap;size-adjust:116%}
+@font-face{font-family:"Rajdhani W";src:url(vendor/fonts/rajdhani-700.woff2) format("woff2");font-weight:600 900;font-display:swap;size-adjust:116%}
+@font-face{font-family:"Share Tech W";src:url(vendor/fonts/share-tech-mono-400.woff2) format("woff2");font-weight:400 900;font-display:swap;size-adjust:106%}
+@font-face{font-family:"JetBrains W";src:url(vendor/fonts/jetbrains-mono-400.woff2) format("woff2");font-weight:400 800;font-display:swap;size-adjust:91%}
+@font-face{font-family:"Orbitron W";src:url(vendor/fonts/orbitron-700.woff2) format("woff2");font-weight:400 900;font-display:swap;size-adjust:86%}
+@font-face{font-family:"Grotesk W";src:url(vendor/fonts/space-grotesk-400.woff2) format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:"Plex W";src:url(vendor/fonts/ibm-plex-mono-400.woff2) format("woff2");font-weight:400 549;font-display:swap;size-adjust:91%}
+@font-face{font-family:"Plex W";src:url(vendor/fonts/ibm-plex-mono-600.woff2) format("woff2");font-weight:550 900;font-display:swap;size-adjust:91%}
+@font-face{font-family:"VT323 W";src:url(vendor/fonts/vt323-400.woff2) format("woff2");font-weight:400 900;font-display:swap;size-adjust:128%}
+@property --glow{syntax:"<color>";inherits:true;initial-value:transparent}
 
-/* ---- Datacenter: The front of a server rack. Perforated black metal, blue status LEDs, engraved labels and drive-bay lines. */
-html[data-theme="datacenter"]{--bg:#0a0b0d;--bg2:#0d0e11;--panel:#15171b;--panel2:#1c1f24;--line:#2b2f36;--line2:#3d434c;--text:#d9e1ea;--dim:#8b95a3;--faint:#5c6573; --accent:#3aa0ff;--accent2:#7cc2ff;--accent-ink:#fff;--ok:#3aa0ff;--warn:#ffb020;--bad:#ff3b30;--info:#3aa0ff; --sans:"Rajdhani",sans-serif;--mono:"Share Tech Mono",monospace;--r:3px}
-html[data-theme="datacenter"] body{background-color:#0a0b0d!important;background-image:radial-gradient(circle,#1d2026 1.6px,transparent 2px)!important;background-size:9px 9px!important}
-html[data-theme="datacenter"] .panel,html[data-theme="datacenter"] .tile{background:linear-gradient(180deg,#1a1d22,#131519)!important;border:1px solid #2b2f36!important; box-shadow:inset 0 1px 0 rgba(255,255,255,.06),inset 0 -1px 0 rgba(0,0,0,.6),0 2px 0 #000!important}
-html[data-theme="datacenter"] .ph,html[data-theme="datacenter"] .tile h2{font-family:"Share Tech Mono",monospace!important;letter-spacing:.3em;color:#8b95a3!important}
-html[data-theme="datacenter"] .ph::before,html[data-theme="datacenter"] .tile h2::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#3aa0ff;box-shadow:0 0 8px #3aa0ff;margin-right:10px;vertical-align:middle}
-html[data-theme="datacenter"] .led{box-shadow:0 0 8px currentColor}
+:root{
+ color-scheme:dark;
+ --bg:#000;--bg2:#0c0c0d;--panel:#19191b;--panel2:#262629;--line:rgba(255,255,255,.085);--line2:rgba(255,255,255,.17);
+ --text:#f5f5f7;--dim:#a8a8af;--faint:#8e8e95;
+ --accent:#2b6af2;--accent2:#7eaaff;--accent-ink:#fff;--link:#82adff;
+ --ok:#32d35b;--warn:#ffb224;--bad:#ff5a50;--bad-t:#ff7e76;--info:#6cb2ff;--red:#d92d20;
+ --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;
+ --card:var(--panel);--card2:var(--panel2);--hair:var(--line);
+ --fill:rgba(122,122,132,.28);--fill2:rgba(122,122,132,.17);--track:rgba(122,122,132,.26);
+ --glass:rgba(36,36,39,.64);--glass-solid:#1f1f22;--glass-line:rgba(255,255,255,.1);--blur:saturate(180%) blur(28px);
+ --r:22px;--r2:16px;--ri:12px;--rb:999px;--rt:12px;--cap:round;
+ --sans:-apple-system,BlinkMacSystemFont,"Inter V","Segoe UI Variable Text","Segoe UI",system-ui,Roboto,sans-serif;
+ --head:var(--sans);--num:var(--sans);
+ --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+ --tight:-.026em;--pad:22px;--gap:16px;--gut:40px;--rail:264px;--bar:60px;--dock:0px;
+ --smooth:cubic-bezier(.22,1,.36,1);--snap:cubic-bezier(.2,1,.3,1);--bounce:cubic-bezier(.3,1.4,.5,1);
+}
+@supports (transition-timing-function:linear(0,1)){:root{
+ --smooth:linear(0,.006 1.2%,.022 2.5%,.083 5.2%,.164 8%,.462 17.2%,.553 20.5%,.633 23.8%,.701 27%,.762 30.5%,.815 34.2%,.858 38%,.897 42.5%,.927 47.2%,.951 52.8%,.97 59%,.991 74%,1);
+ --snap:linear(0,.005 1.2%,.024 2.8%,.054 4.2%,.099 6%,.192 9%,.529 18.8%,.626 22%,.705 25%,.773 28%,.833 31.2%,.882 34.5%,.923 38%,.955 41.8%,.98 46%,.996 50.5%,1.007 55.8%,1.011 66.5%,1);
+ --bounce:linear(0,.008 1.2%,.029 2.5%,.062 3.8%,.113 5.2%,.229 8%,.493 13.5%,.607 16%,.719 18.8%,.807 21.2%,.881 23.8%,.945 26.5%,.993 29.2%,1.026 32%,1.056 36.5%,1.063 41.5%,1.055 46.5%,1.015 60.8%,1.002 68.8%,.996 80.2%,1)}}
 
-/* ---- TTY: Pure root shell. Everything looks like htop: ASCII box lines, coloured bars, a blinking cursor, no mouse required. */
-html[data-theme="tty"]{--bg:#000;--bg2:#000;--panel:#000;--panel2:#0a0a0a;--line:#3a3a3a;--line2:#5a5a5a;--text:#d0d0d0;--dim:#8a8a8a;--faint:#5a5a5a; --accent:#5fd7ff;--accent2:#87ffaf;--accent-ink:#000;--ok:#87d75f;--warn:#ffd75f;--bad:#ff5f5f;--info:#5fd7ff; --sans:"JetBrains Mono",monospace;--mono:"JetBrains Mono",monospace;--r:0px}
-html[data-theme="tty"] body{background-image:none!important}
-html[data-theme="tty"] .panel,html[data-theme="tty"] .tile{border:3px double #5a5a5a!important;border-radius:0!important;box-shadow:none!important;background:#000!important}
-html[data-theme="tty"] .ph,html[data-theme="tty"] .tile h2{color:#5fd7ff!important}
-html[data-theme="tty"] .ph::before,html[data-theme="tty"] .tile h2::before{content:"[ ";color:#87d75f}
-html[data-theme="tty"] .ph::after{content:" ]";color:#87d75f}
-html[data-theme="tty"] h1::after,html[data-theme="tty"] .pagehead h1::after{content:"█";color:#87d75f;margin-left:6px;animation:none}
-html[data-theme="tty"] .big,html[data-theme="tty"] .val{color:#87ffaf!important}
+html[data-theme]{--inter:"Inter V","Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,Roboto,sans-serif;--link:var(--accent);--bar-bg:var(--bg)}
 
-/* ---- NOC Wall: A network operations centre video wall. Big readable tiles, status bars across the top, built to be watched from across the room. */
-html[data-theme="noc"]{--bg:#050b14;--bg2:#07101c;--panel:#0b1626;--panel2:#102037;--line:#1b3352;--line2:#2b5383;--text:#eaf3ff;--dim:#8fb3dc;--faint:#5a7ca6; --accent:#2f9bff;--accent2:#6bbaff;--accent-ink:#fff;--ok:#19d27a;--warn:#ffb21e;--bad:#ff4040;--info:#2f9bff; --sans:"Rajdhani",sans-serif;--mono:"JetBrains Mono",monospace;--r:4px}
-html[data-theme="noc"] body{background-image:linear-gradient(rgba(47,155,255,.05) 2px,transparent 2px),linear-gradient(90deg,rgba(47,155,255,.05) 2px,transparent 2px)!important;background-size:33.33% 50%!important}
-html[data-theme="noc"] .panel,html[data-theme="noc"] .tile{border:1px solid #1b3352!important;border-top:4px solid #19d27a!important;box-shadow:0 0 0 1px #000!important}
-html[data-theme="noc"] .ph,html[data-theme="noc"] .tile h2{font-family:"Rajdhani",sans-serif!important;font-weight:700!important;font-size:1.25em!important;letter-spacing:.12em;color:#eaf3ff!important}
-html[data-theme="noc"] .big,html[data-theme="noc"] .val,html[data-theme="noc"] .clock{font-family:"Rajdhani",sans-serif!important;font-weight:700!important}
+/* Datacenter: the front of a rack: black metal, steel plates, blue lights */
+html[data-theme=datacenter]{--seg-on:#59626f;--hc:1.05;
+ --tint:#1b1d20;--bg:#121417;--bg2:#0e1012;--panel:#23272d;--panel2:#2f343c;--line:rgba(255,255,255,.075);--line2:#4b525d;
+ --text:#eef2f6;--dim:#a9b3bf;--faint:#8a95a3;--accent:#1b74d8;--accent2:#7cc2ff;--accent-ink:#fff;--link:#6fb9ff;
+ --ok:#4fb4ff;--warn:#ffb224;--bad:#ff665a;--bad-t:#ffa39c;--info:#6fb9ff;--s1:#3a9bff;--s2:#f0772f;
+ --fill:rgba(150,168,192,.22);--fill2:rgba(150,168,192,.12);--track:rgba(0,0,0,.5);
+ --glass:rgba(33,37,43,.94);--glass-solid:#2a2f36;--glass-line:rgba(255,255,255,.11);--blur:none;
+ --r:8px;--r2:6px;--ri:5px;--rb:5px;--rt:4px;--cap:butt;
+ --sans:var(--inter);--head:"Rajdhani W",var(--inter);--num:"Share Tech W",var(--mono);--tight:-.01em;
+ --edge:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.035),0 0 0 1px #050607,0 3px 8px rgba(0,0,0,.55);
+ --page:radial-gradient(circle,#030304 2.1px,transparent 2.75px) 0 0/10px 10px,radial-gradient(circle,#030304 2.1px,transparent 2.75px) 5px 5px/10px 10px,
+  radial-gradient(circle at 50% 58%,rgba(255,255,255,.17) 2.2px,transparent 3px) 0 0/10px 10px,radial-gradient(circle at 50% 58%,rgba(255,255,255,.17) 2.2px,transparent 3px) 5px 5px/10px 10px,linear-gradient(#22262b,#15181c)}
 
-/* ---- Synthwave: Neon on a midnight grid. Hot pink and cyan glow, like an 80s arcade at the end of the world. */
-html[data-theme="synthwave"]{--bg:#120725;--bg2:#170a30;--panel:rgba(30,10,60,.72);--panel2:rgba(60,20,110,.5);--line:#3d1f6e;--line2:#6b2fb3;--text:#fbe9ff;--dim:#c9a6e8;--faint:#8a6bb0; --accent:#ff3df2;--accent2:#00f0ff;--accent-ink:#1a0530;--ok:#00f0ff;--warn:#ffd23d;--bad:#ff3d6e;--info:#00f0ff; --sans:"Space Grotesk",sans-serif;--r:12px}
-html[data-theme="synthwave"] body{background-image:linear-gradient(transparent 0 62%,rgba(255,61,242,.0) 62%), linear-gradient(rgba(255,61,242,.28) 1px,transparent 1px),linear-gradient(90deg,rgba(0,240,255,.18) 1px,transparent 1px), radial-gradient(ellipse at 50% 110%,rgba(255,61,242,.35),transparent 60%)!important;background-size:auto,60px 60px,60px 60px,auto!important}
-html[data-theme="synthwave"] .panel,html[data-theme="synthwave"] .tile{border:1px solid #6b2fb3!important;box-shadow:0 0 0 1px rgba(255,61,242,.15),0 0 24px rgba(255,61,242,.18)!important}
-html[data-theme="synthwave"] .big,html[data-theme="synthwave"] .val,html[data-theme="synthwave"] h1,html[data-theme="synthwave"] .clock{text-shadow:0 0 12px rgba(255,61,242,.75),0 0 2px #fff}
-html[data-theme="synthwave"] .brand,html[data-theme="synthwave"] .ph,html[data-theme="synthwave"] h2{font-family:"Orbitron",sans-serif!important;letter-spacing:.14em}
+/* TTY: a root shell, green lines on black */
+html[data-theme=tty]{
+ --bg:#000;--bg2:#000;--panel:#000;--panel2:#0e1410;--line:#1d3a29;--line2:#3c8b56;
+ --text:#dbe4dd;--dim:#a1afa5;--faint:#83938a;--accent:#5fd7ff;--accent2:#87ffaf;--accent-ink:#00131a;--link:#5fd7ff;
+ --ok:#87d75f;--warn:#ffd75f;--bad:#ff7b72;--bad-t:#ff7b72;--info:#5fd7ff;--red:#c22f2f;
+ --s1:#5fd7ff;--s2:#ffa657;--s3:#5fffaf;--s4:#ffd75f;--s5:#ff87d7;--s6:#87d75f;--s7:#b392ff;--s8:#ff6b6b;
+ --fill:#1a2a20;--fill2:#0f1a14;--track:#17241c;--glass:#000;--glass-solid:#030604;--glass-line:#3c8b56;--blur:none;--seg-on:#24523a;
+ --r:0px;--r2:0px;--ri:0px;--rb:0px;--rt:0px;--cap:butt;--gap:24px;
+ --sans:"JetBrains W",var(--mono);--head:var(--sans);--num:var(--sans);--tight:-.04em;--edge:inset 0 0 0 1px #2f6d46;
+ --tm-bg:#000;--tm-fg:#dbe4dd;--tm-cu:#87d75f;--tm-se:rgba(95,215,255,.3)}
 
-/* ---- Blueprint: An engineering drawing of your server. White ink on drafting blue, dimension lines and a grid. */
-html[data-theme="blueprint"]{--bg:#0d3a78;--bg2:#0f4285;--panel:rgba(13,58,120,.55);--panel2:rgba(255,255,255,.06);--line:rgba(255,255,255,.35);--line2:rgba(255,255,255,.6); --text:#f4f8ff;--dim:#bcd2f2;--faint:#8fb0dd;--accent:#ffffff;--accent2:#ffe27a;--accent-ink:#0d3a78;--ok:#9ff0c4;--warn:#ffe27a;--bad:#ff9a9a;--info:#fff; --sans:"IBM Plex Mono",monospace;--mono:"IBM Plex Mono",monospace;--r:0px;color-scheme:dark}
-html[data-theme="blueprint"] body{background-color:#0d3a78!important;background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px), linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px)!important; background-size:100px 100px,100px 100px,20px 20px,20px 20px!important}
-html[data-theme="blueprint"] .panel,html[data-theme="blueprint"] .tile{border:1px dashed var(--line2)!important;border-radius:0!important;background:rgba(13,58,120,.6)!important;box-shadow:none!important}
-html[data-theme="blueprint"] .ph,html[data-theme="blueprint"] h2{text-transform:uppercase;letter-spacing:.2em}
+/* NOC wall: a wall of screens, read from across the room */
+html[data-theme=noc]{--nc:1.04;--hc:1.08;
+ --tint:#091529;--bg:#050a14;--bg2:#070f1c;--panel:#0d1a2f;--panel2:#152641;--line:rgba(130,178,236,.15);--line2:#2f5b91;
+ --text:#f2f7ff;--dim:#a9c2df;--faint:#86a3c6;--accent:#1672dd;--accent2:#6bbaff;--accent-ink:#fff;--link:#6ebcff;
+ --ok:#1fd980;--warn:#ffb629;--bad:#ff6260;--bad-t:#ff8e8d;--info:#6ebcff;--s1:#2f9bff;--s2:#ff8436;--s3:#1fd9a8;--s6:#62d84e;--s7:#a18cff;
+ --fill:rgba(118,168,228,.24);--fill2:rgba(118,168,228,.12);--track:rgba(118,168,228,.2);
+ --seg-on:#2a5f9f;--glass:rgba(12,24,43,.95);--glass-solid:#10203a;--glass-line:rgba(130,178,236,.26);--blur:none;
+ --r:5px;--r2:4px;--ri:4px;--rb:4px;--rt:4px;--cap:butt;
+ --sans:var(--inter);--head:"Rajdhani W",var(--inter);--num:"Rajdhani W",var(--inter);--tight:-.012em;
+ --page:linear-gradient(180deg,#091529,#050a14 60%);--tm-bg:#040912}
 
-/* ---- Frost: Frosted glass floating over a soft evening sky. Light, airy and very modern. */
-html[data-theme="frost"]{--bg:#1b2540;--bg2:#1b2540;--panel:rgba(255,255,255,.10);--panel2:rgba(255,255,255,.14);--line:rgba(255,255,255,.18);--line2:rgba(255,255,255,.3); --text:#ffffff;--dim:rgba(255,255,255,.72);--faint:rgba(255,255,255,.5);--accent:#9fd3ff;--accent2:#c9e6ff;--accent-ink:#0b1a33;--ok:#8ff0c0;--warn:#ffd48a;--bad:#ff9aa8;--info:#9fd3ff; --sans:"Space Grotesk",sans-serif;--r:18px}
-html[data-theme="frost"] body{background:radial-gradient(circle at 15% 20%,#ff8fb1 0,transparent 35%),radial-gradient(circle at 85% 15%,#7aa8ff 0,transparent 40%), radial-gradient(circle at 60% 90%,#8f6bff 0,transparent 45%),linear-gradient(160deg,#3a2e6e,#1b2540)!important;background-attachment:fixed!important}
-html[data-theme="frost"] .panel,html[data-theme="frost"] .tile{backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.22)!important;border-radius:20px!important; box-shadow:0 8px 32px rgba(10,10,40,.25)!important}
-html[data-theme="frost"] .topbar,html[data-theme="frost"] .side,html[data-theme="frost"] nav{backdrop-filter:blur(18px);background:rgba(255,255,255,.06)!important}
+/* Synthwave: hot pink and cyan over a neon horizon */
+html[data-theme=synthwave]{--nc:.84;--hc:.84;
+ --tint:#0b0218;--bg:#12041f;--bg2:#1a0830;--panel:#210b3d;--panel2:#371462;--line:rgba(222,130,255,.2);--line2:#9444de;
+ --text:#fdf1ff;--dim:#d9bcf2;--faint:#b592d8;--accent:#ff4fe6;--accent2:#00f0ff;--accent-ink:#25052e;--link:#5cf1ff;
+ --ok:#3df5e4;--warn:#ffd23d;--bad:#ff6d93;--bad-t:#ff93b0;--info:#5cf1ff;--red:#d11f5c;
+ --s1:#19e3f5;--s2:#ff4fe6;--s3:#42f5a7;--s4:#ffd23d;--s5:#ff83bd;--s6:#8dfa5f;--s7:#ab8bff;--s8:#ff6a7f;
+ --fill:rgba(206,130,255,.24);--fill2:rgba(206,130,255,.13);--track:rgba(206,130,255,.2);
+ --glass:rgba(34,11,62,.88);--glass-solid:#2a0f4c;--glass-line:rgba(255,95,235,.5);--seg-on:#8a35c9;
+ --r:16px;--r2:12px;--ri:10px;--rb:999px;--rt:10px;
+ --sans:"Grotesk W",var(--inter);--head:"Orbitron W",var(--inter);--num:"Orbitron W",var(--inter);--tight:-.01em;
+ --edge:inset 0 0 0 1px rgba(255,79,230,.55),0 0 26px rgba(255,79,230,.17);--bar-bg:#14051f;
+ --page:linear-gradient(180deg,#0b0218 0,#1f0739 34%,#430f5e 56%,#771a6f 68%,#8f2377 71.8%,#e04d97 74.3%,#ffc4a4 75%,#1a0530 75.1%,#0d0319 100%);--tm-bg:#0d0319}
 
-/* ---- Bevel: A 90s desktop computer. Grey raised buttons, navy title bars, pixel fonts. Pure nostalgia. */
-html[data-theme="bevel"]{--bg:#008080;--bg2:#008080;--panel:#c0c0c0;--panel2:#d4d0c8;--line:#808080;--line2:#404040;--text:#000;--dim:#222;--faint:#404040; --accent:#000080;--accent2:#1084d0;--accent-ink:#fff;--ok:#008000;--warn:#806000;--bad:#c00000;--info:#000080; --sans:"Silkscreen",monospace;--mono:"VT323",monospace;--r:0px;color-scheme:light}
-html[data-theme="bevel"] body{background-image:none!important;font-size:13px}
-html[data-theme="bevel"] .panel,html[data-theme="bevel"] .tile{border-radius:0!important;border:2px solid!important;border-color:#fff #404040 #404040 #fff!important;box-shadow:1px 1px 0 #000!important;background:#c0c0c0!important}
-html[data-theme="bevel"] .ph,html[data-theme="bevel"] .tile h2{background:linear-gradient(90deg,#000080,#1084d0)!important;color:#fff!important;margin:-1px -1px 8px!important;padding:4px 8px!important;font-family:"Silkscreen",monospace!important}
-html[data-theme="bevel"] .big,html[data-theme="bevel"] .val,html[data-theme="bevel"] .clock,html[data-theme="bevel"] b{font-family:"VT323",monospace!important;font-size:1.25em}
-html[data-theme="bevel"] button{border-radius:0!important;border:2px solid!important;border-color:#fff #404040 #404040 #fff!important;background:#c0c0c0!important;color:#000!important}
+/* Blueprint: white ink on blue paper */
+html[data-theme=blueprint]{
+ --bg:#0d3a78;--bg2:#0b3269;--panel:#0b336b;--panel2:#164a8f;--line:rgba(255,255,255,.2);--line2:rgba(255,255,255,.62);
+ --text:#f6f9ff;--dim:#c8daf6;--faint:#a9c5ee;--accent:#ffe27a;--accent2:#ffe27a;--accent-ink:#0b2d5e;--link:#ffe27a;
+ --ok:#9ff0c4;--warn:#ffcf5c;--bad:#ffb0a6;--bad-t:#ffccc6;--info:#bfe0ff;--red:#c5372b;
+ --s1:#8fe0ff;--s2:#ffb27d;--s3:#9ff0c4;--s4:#ffe27a;--s5:#ffb3da;--s6:#c8f07f;--s7:#c9bcff;--s8:#ff9d94;
+ --fill:rgba(255,255,255,.17);--fill2:rgba(255,255,255,.09);--track:rgba(255,255,255,.2);
+ --glass:rgba(10,45,95,.95);--glass-solid:#0e3c7d;--glass-line:rgba(255,255,255,.6);--blur:none;--seg-on:#3569b0;
+ --r:0px;--r2:0px;--ri:0px;--rb:0px;--rt:0px;--cap:butt;--gap:20px;
+ --sans:"Plex W",var(--mono);--head:var(--sans);--num:var(--sans);--tight:-.045em;--folder:#a9d3ff;
+ --page:linear-gradient(rgba(255,255,255,.075) 1px,transparent 1px) 0 0/100px 100px,linear-gradient(90deg,rgba(255,255,255,.075) 1px,transparent 1px) 0 0/100px 100px,linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px) 0 0/20px 20px,linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px) 0 0/20px 20px,#0d3a78;--tm-bg:#0a2c5c;--tm-se:rgba(255,226,122,.3)}
 
-/* ---- Silver: brushed aluminium, like the front panel of a premium NAS. Engraved labels, polished edges. */
-html[data-theme="silver"]{--bg:#c9ced4;--bg2:#c3c8cf;--panel:#e9ecef;--panel2:#dde1e6;--line:#aab1b9;--line2:#8c949e;--text:#16191d;--dim:#3f464f;--faint:#5c646e;
- --accent:#1d5bbf;--accent2:#174a9c;--accent-ink:#ffffff;--ok:#1b7a3a;--warn:#955700;--bad:#b3261e;--info:#1d5bbf;
- --sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--r:8px;color-scheme:light}
-html[data-theme="silver"] body{background-color:#c9ced4!important;
- background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.10) 0 1px,rgba(0,0,0,.035) 1px 2px,transparent 2px 4px),
- linear-gradient(180deg,#dfe3e7 0%,#c4c9d0 45%,#b9bfc6 100%)!important;background-attachment:fixed!important;
- background-size:4px 100%,100% 100%!important;background-repeat:repeat,no-repeat!important}
-html[data-theme="silver"] .panel,html[data-theme="silver"] .tile{background:linear-gradient(180deg,#f6f7f9 0%,#e4e7eb 55%,#d8dce1 100%)!important;
- border:1px solid #9aa2ac!important;box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.08),0 1px 0 rgba(255,255,255,.6),0 6px 16px rgba(30,40,55,.18)!important}
-html[data-theme="silver"] .ph,html[data-theme="silver"] .tile h2{color:#3f464f!important;text-shadow:0 1px 0 rgba(255,255,255,.9);letter-spacing:.14em}
-html[data-theme="silver"] .topbar,html[data-theme="silver"] .side,html[data-theme="silver"] nav{background:linear-gradient(180deg,#eef0f2,#cfd4da)!important;
- border-color:#9aa2ac!important;box-shadow:inset 0 1px 0 #fff}
-html[data-theme="silver"] h1,html[data-theme="silver"] .big,html[data-theme="silver"] .clock{text-shadow:0 1px 0 rgba(255,255,255,.85)}
-html[data-theme="silver"] .pill{background:linear-gradient(180deg,#fafbfc,#e2e5e9);text-shadow:0 1px 0 #fff}
-html[data-theme="silver"] button:not(.primary){background:linear-gradient(180deg,#fbfcfd,#dde1e6)!important;border-color:#9aa2ac!important;color:#16191d!important;box-shadow:inset 0 1px 0 #fff}
+/* Frost: panes of glass in front of an evening sky */
+html[data-theme=frost]{
+ --tint:#7d4f8c;--bg:#2b2357;--bg2:#261f4e;--panel:#4a4079;--panel2:#5b5090;--line:rgba(255,255,255,.16);--line2:rgba(255,255,255,.4);
+ --text:#fff;--dim:rgba(255,255,255,.86);--faint:rgba(255,255,255,.77);--accent:#fff;--accent2:#d9e8ff;--accent-ink:#2f2664;--link:#d5e6ff;
+ --ok:#a4f5cd;--warn:#ffd98c;--warn-f:#ffc24a;--bad:#ffc0c0;--bad-t:#ffd3d3;--info:#d5e6ff;--red:#cf2f58;
+ --s1:#a9d6ff;--s2:#ffbf86;--s3:#9af2ca;--s4:#ffe27a;--s5:#ffb3d6;--s6:#cdf59a;--s7:#d9ceff;--s8:#ffa9a3;
+ --fill:rgba(255,255,255,.14);--fill2:rgba(255,255,255,.09);--track:rgba(255,255,255,.2);
+ --glass:rgba(66,56,116,.62);--glass-solid:#483d7c;--glass-line:rgba(255,255,255,.3);--seg-on:#fff;
+ --r:28px;--r2:20px;--ri:14px;--rb:999px;--rt:16px;--folder:#cfe2ff;
+ --sans:"Grotesk W",var(--inter);--head:var(--sans);--num:var(--sans);--tight:-.035em;
+ --edge:inset 0 0 0 1px rgba(255,255,255,.17),inset 0 1.5px 0 rgba(255,255,255,.3),0 14px 40px rgba(20,12,60,.2);
+ --page:radial-gradient(60vmax 52vmax at 12% 8%,#8f3a6c,transparent),radial-gradient(64vmax 56vmax at 92% 4%,#385ba8,transparent),radial-gradient(70vmax 60vmax at 66% 104%,#6d49c8,transparent),linear-gradient(160deg,#463176,#271f4f);--tm-bg:rgba(28,20,62,.72);--tm-se:rgba(255,255,255,.28)}
+
+/* Bevel: a desktop from the nineties */
+html[data-theme=bevel]{--star:#c98a00;color-scheme:light;--nc:1.16;--hc:.92;
+ --bg:#c0c0c0;--bg2:#b4b4b4;--panel:#c0c0c0;--panel2:#d4d0c8;--line:#8f8f8f;--line2:#5a5a5a;
+ --text:#000;--dim:#262626;--faint:#424242;--accent:#000080;--accent2:#1084d0;--accent-ink:#fff;--link:#000080;
+ --ok:#005c12;--warn:#6d4300;--warn-f:#ffc83d;--bad:#a40000;--bad-t:#980000;--info:#000080;--red:#a40000;
+ --s1:#0a53c4;--s2:#b34700;--s3:#00706a;--s4:#7d5c00;--s5:#a8206c;--s6:#0b6b16;--s7:#5b36b8;--s8:#b3261e;
+ --fill:#c0c0c0;--fill2:#d6d3cd;--track:#fff;--glass:#c0c0c0;--glass-solid:#c0c0c0;--glass-line:#dfdfdf;--blur:none;--seg-on:#fff;
+ --r:0px;--r2:0px;--ri:0px;--rb:0px;--rt:0px;--cap:butt;--folder:#ffd35c;--on:#000080;
+ --up:inset -1px -1px 0 #0a0a0a,inset 1px 1px 0 #fff,inset -2px -2px 0 #808080,inset 2px 2px 0 #dfdfdf;--down:inset -1px -1px 0 #fff,inset 1px 1px 0 #808080,inset -2px -2px 0 #dfdfdf,inset 2px 2px 0 #0a0a0a;
+ --etch:inset 0 0 0 1px #808080,inset 1px 1px 0 1px #fff,1px 1px 0 #fff;--edge:var(--etch);
+ --sans:Tahoma,"MS Sans Serif","Microsoft Sans Serif",Verdana,Geneva,"DejaVu Sans",sans-serif;--head:var(--sans);--num:"VT323 W",var(--mono);--mono:"VT323 W",monospace;--tight:0;
+ --page:#008080;--tm-bg:#000;--tm-fg:#d0d0d0;--tm-cu:#d0d0d0;--tm-se:rgba(255,255,255,.3);--bar:52px}
+
+/* Silver: brushed aluminium in daylight */
+html[data-theme=silver]{--star:#c98a00;color-scheme:light;
+ --tint:#eceff2;--bg:#d5d9de;--bg2:#cbd0d6;--panel:#fbfcfd;--panel2:#edf0f3;--line:rgba(24,36,56,.115);--line2:#99a2ad;
+ --text:#12161b;--dim:#404851;--faint:#505963;--accent:#1d5bbf;--accent2:#174a9c;--accent-ink:#fff;--link:#164fae;
+ --ok:#0f692e;--warn:#844b00;--warn-f:#ffb224;--bad:#b3261e;--bad-t:#a8211a;--info:#1a55b5;--red:#c3271d;
+ --s1:#257de0;--s2:#e0601f;--s3:#00937a;--s4:#b67c00;--s5:#d4498a;--s6:#0b8a1c;--s7:#6a4ce2;--s8:#d8403f;
+ --fill:rgba(74,90,114,.17);--fill2:rgba(74,90,114,.095);--track:rgba(74,90,114,.19);
+ --glass:rgba(244,246,249,.76);--glass-solid:#fbfcfd;--glass-line:rgba(24,36,56,.13);--seg-on:#fff;
+ --r:16px;--r2:12px;--ri:10px;--rb:999px;--rt:10px;--folder:#4f93f0;
+ --sans:var(--inter);--head:"Grotesk W",var(--inter);--num:"Grotesk W",var(--inter);--tight:-.035em;
+ --edge:inset 0 0 0 1px rgba(24,36,56,.09),inset 0 1.5px 0 #fff,0 1px 2px rgba(24,36,56,.12),0 8px 22px rgba(24,36,56,.09);
+ --page:repeating-linear-gradient(90deg,rgba(255,255,255,.2) 0 1px,rgba(30,44,66,.035) 1px 2px,transparent 2px 5px),linear-gradient(180deg,#eceff2,#d6dade 46%,#c4c9d0);--tm-bg:#171b21}

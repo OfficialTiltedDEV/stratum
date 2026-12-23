@@ -1,6 +1,6 @@
 'use strict';
 /* Shared browser terminal for Stratum (used by the main site and the tablet panel).
-   StratumTerm.open(container, {user, onClose}) -> {close()} */
+   StratumTerm.open(container, {user, theme, font, onState, onClose}) -> {close(), focus(), type(text)} */
 (function () {
   let loading = null;
   function load() {
@@ -23,7 +23,7 @@
     ['Paste', 'PASTE'], ['←', '\x1b[D'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['→', '\x1b[C'], ['^C', '\x03'],
   ];
 
-  async function open(host, {user, onClose} = {}) {
+  async function open(host, {user, onClose, onState = () => {}, theme, font} = {}) {
     await load();
     host.innerHTML = `<div class="st-term"><div class="st-screen"></div>
       <div class="st-keys">${KEYS.map(([l, v]) => `<button type="button" data-k="${encodeURIComponent(v)}">${l}</button>`).join('')}
@@ -36,10 +36,12 @@
           <button type="button" data-p="insert">Insert</button><button type="button" data-p="run" class="primary">Insert &amp; run</button></div>
       </div></div></div>`;
     const screen = host.querySelector('.st-screen'), status = host.querySelector('.st-status');
+    const fontFamily = font || 'ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace';
+    // The letters are measured once, so the font has to be there first; otherwise the end of each line is cut off.
+    if (document.fonts) await Promise.all(['', 'bold '].map(w => document.fonts.load(`${w}14px ${fontFamily}`))).catch(() => {});
     const term = new window.Terminal({
-      cursorBlink: true, fontSize: 14, scrollback: 5000, allowProposedApi: false,
-      fontFamily: 'ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-      theme: {background: '#0b0e13', foreground: '#e3e7ed', cursor: '#5b8cff', selectionBackground: '#5b8cff55',
+      cursorBlink: true, fontSize: 14, scrollback: 5000, allowProposedApi: false, fontFamily,
+      theme: theme || {background: '#0b0e13', foreground: '#e3e7ed', cursor: '#5b8cff', selectionBackground: '#5b8cff55',
         black: '#1f242d', blue: '#5b8cff', brightBlue: '#7aa2ff', green: '#3ecf8e', red: '#f0525f', yellow: '#f2a93b'},
     });
     const fit = new window.FitAddon.FitAddon();
@@ -57,12 +59,13 @@
     const ctrlBtn = host.querySelector('[data-k="CTRL"]');
     const setCtrl = on => { ctrl = on; ctrlBtn.classList.toggle('on', on); };
 
-    ws.onopen = () => { status.textContent = `${user}@server`; status.className = 'st-status ok'; term.focus(); };
+    ws.onopen = () => { status.textContent = `${user}@server`; status.className = 'st-status ok'; term.focus(); onState('open'); };
     ws.onmessage = e => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
     ws.onclose = e => {
       status.textContent = 'disconnected'; status.className = 'st-status bad';
       if (!closed) term.write('\r\n\x1b[38;5;244m[session ended' + (e.code === 1006 && !e.wasClean ? ': could not connect, or you are not signed in as an admin' : '') + ']\x1b[0m\r\n');
       if (onClose) onClose();
+      onState('closed');
     };
     term.onData(d => {
       if (ctrl && d.length === 1) {
@@ -140,6 +143,7 @@
         term.dispose(); host.innerHTML = '';
       },
       focus() { term.focus(); },
+      type(text) { insert(text); },
     };
   }
 

@@ -1,4 +1,4 @@
-"""Disk cleaner: what fills the shares, duplicate files, films in two versions, and leftovers.
+"""The Cleaner: what fills the shares, duplicate files, films in two versions, and leftovers.
 
 Nothing is ever deleted by the scan. When duplicates are deleted, each one is first compared
 byte for byte with the copy that stays.
@@ -236,7 +236,7 @@ class Cleaner:
                 job["freed"] += st.st_size
                 removed.add(key)
             except PermissionError:
-                job["errors"].append(f"{name}: no permission. Use Disks → Fix permissions, then try again.")
+                job["errors"].append(f"{name}: no permission. Open Disks, press … and choose Fix permissions, then try again.")
             except FileNotFoundError:
                 removed.add(key)
             except (OSError, RuntimeError) as e:

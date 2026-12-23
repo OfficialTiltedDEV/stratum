@@ -1,399 +1,520 @@
 'use strict';
-/* Stratum TV: the TV's own interface. A poster wall of your films, driven by the TV remote (through the
-   Pi's agent on 127.0.0.1:8765) or a keyboard: arrows to move, OK/Enter to open and play, Back/Escape.
-   OK on a film asks Stratum to play it on this TV; the Pi's player then covers the screen until it ends.
-   After a few idle minutes it shows a screensaver with a big clock, posters and the server's stats. */
-(function () {
-  const $ = s => document.querySelector(s);
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-  const KEY = 'stratum.tv.token';
-  if (/^#tv=/.test(location.hash)) { localStorage.setItem(KEY, decodeURIComponent(location.hash.slice(4))); history.replaceState(null, '', location.pathname); }
-  const token = localStorage.getItem(KEY) || '';
-  const api = async (path, opts = {}) => {
-    const r = await fetch(path, {method: opts.method || 'GET', cache: 'no-store',
-      headers: {'X-Stratum-TV': token, 'X-Stratum-Panel': token, 'X-Stratum': '1', 'Content-Type': 'application/json'},
-      body: opts.body ? JSON.stringify(opts.body) : undefined});
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || 'error ' + r.status);
-    return d;
-  };
-  const art = (it, poster = true) => `api/tv/art?${new URLSearchParams({share: it.share, path: it.path, poster: poster ? 1 : 0, tv: token})}`;
-  const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
-  const toast = msg => { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3500); };
+/* Stratum TV: your films, an overview of the server, and its files, made for a TV remote. The Raspberry Pi hears the remote
+   and passes every press on through the server; a keyboard works too. OK on a film asks the server to play it here, and the
+   Pi's player covers this page until the film ends. Uses ui.js and board.js.
 
-  if (!token) { $('#intro').hidden = true; $('#rows').innerHTML = '<div class="hint">This TV isn\'t set up. In Stratum: Administration → TV players → Add TV, then run the command on the Pi.</div>'; return; }
+   A press must be answered at once: moving never builds anything new, it only shifts what is already there. */
 
-  // ---------------------------------------------------------------- library → rows
-  let rows = [], fr = 0, fc = [], mode = 'home', dfocus = 0, detailItem = null, lastKey = Date.now();
-  const build = items => {
-    const out = [];
-    const cont = items.filter(i => i.pos > 60 && i.dur && i.pos < i.dur - 120).sort((a, b) => b.watched_at - a.watched_at);
-    if (cont.length) out.push({title: 'Continue watching', items: cont});
-    const recent = [...items].sort((a, b) => b.mtime - a.mtime).slice(0, 20);
-    if (recent.length > 4) out.push({title: 'Recently added', items: recent});
-    const shelves = new Map(), perTop = new Map();
-    for (const i of items) { const t = (i.folder || '').split('/')[0]; perTop.set(t, (perTop.get(t) || 0) + 1); }
-    for (const i of items) {
-      let top = (i.folder || '').split('/')[0];
-      if (perTop.get(top) < 2) top = '';  // a folder with one film (Release.Name.2001.1080p…/film.mkv) isn't a shelf
-      const k = /^(tv|series|serier)$/i.test(top) || i.episode ? 'TV series' : /^(movies?|films?|filmer)$/i.test(top) || !top ? 'Movies' : top;
-      if (!shelves.has(k)) shelves.set(k, []);
-      shelves.get(k).push(i);
-    }
-    [...shelves].sort((a, b) => (a[0] === 'Movies' ? -1 : b[0] === 'Movies' ? 1 : a[0].localeCompare(b[0])))
-      .forEach(([t, list]) => out.push({title: t, items: list.sort((a, b) => a.title.localeCompare(b.title))}));
-    return out;
-  };
-  const renderRows = () => {
-    if (!rows.length) { $('#rows').innerHTML = '<div class="hint">No films yet. Add some to a media share in Stratum.</div>'; return; }
-    $('#rows').innerHTML = `<div class="rows-inner">${rows.map((r, ri) => `<div class="row" data-r="${ri}"><h2>${esc(r.title)}<span>${r.items.length}</span></h2>
-      <div class="strip">${r.items.map((it, ci) => `<div class="card" data-r="${ri}" data-c="${ci}"><div class="art"><img loading="lazy" src="${art(it)}" alt="">
-        ${it.poster ? '' : `<div class="name">${esc(it.title)}</div>`}
-        ${it.pos > 60 && it.dur ? `<div class="prog"><i style="width:${Math.min(it.pos / it.dur * 100, 100)}%"></i></div>` : ''}</div></div>`).join('')}</div></div>`).join('')}</div>`;
-    document.querySelectorAll('.card img').forEach(img => img.addEventListener('error', () => img.remove()));
-    fc = rows.map((_, i) => fc[i] || 0);
-    focus();
-  };
-  const cur = () => rows[fr] && rows[fr].items[fc[fr]];
-  const meta = it => [it.year, it.rating ? `<span class="star">★</span> ${it.rating}` : '', it.dur ? clock(it.dur) : '', it.episode].filter(Boolean).join(' · ');
-  const focus = () => {
-    document.querySelectorAll('.card.focus').forEach(c => c.classList.remove('focus'));
-    const it = cur(); if (!it) return;
-    const card = document.querySelector(`.card[data-r="${fr}"][data-c="${fc[fr]}"]`);
-    if (card) {
-      card.classList.add('focus');
-      const strip = card.parentElement, cw = card.offsetWidth + parseFloat(getComputedStyle(strip).gap || 0);
-      strip.style.transform = `translateX(${-Math.max(0, fc[fr] - 2) * cw}px)`;
-      const inner = $('.rows-inner'), row = card.closest('.row');
-      inner.style.transform = `translateY(${-row.offsetTop}px)`;
-    }
-    $('#hero').innerHTML = `<h1>${esc(it.title)}</h1><div class="meta">${meta(it)}</div>
-      ${it.overview ? `<p>${esc(it.overview)}</p>` : ''}
-      ${it.pos > 60 && it.dur ? `<div class="bar-prog"><i style="width:${Math.min(it.pos / it.dur * 100, 100)}%"></i></div>` : ''}
-      <div class="ok"><kbd>OK</kbd> ${it.pos > 60 ? 'resume' : 'play'} · <kbd>↑↓←→</kbd> browse</div>`;
-    setBackdrop(art(it));
-  };
-  // the background follows once you stop moving, so it never slows a button press down
-  let bdTimer = null, bdSrc = '';
-  const setBackdrop = src => {
-    if (src === bdSrc) return;
-    bdSrc = src; clearTimeout(bdTimer);
-    bdTimer = setTimeout(() => {
-      const img = new Image();
-      img.onload = () => {
-        if (src !== bdSrc) return;
-        const c = $('#bd-img'), x = c.getContext('2d'), small = document.createElement('canvas');
-        small.width = 10; small.height = 6;  // down to a few pixels and back up = a soft blur
-        const h = img.width * 6 / 10;
-        small.getContext('2d').drawImage(img, 0, Math.max(0, (img.height - h) / 3), img.width, Math.min(h, img.height), 0, 0, 10, 6);
-        x.imageSmoothingQuality = 'high';
-        x.drawImage(small, 0, 0, 10, 6, 0, 0, 64, 36);
-        c.classList.add('on');
-      };
-      img.src = src;
-    }, 250);
-  };
+const html = document.documentElement, ROOT = $('#root'), KEY = 'stratum.tv.token';
+if (/^#tv=/.test(location.hash)) { localStorage.setItem(KEY, decodeURIComponent(location.hash.slice(4))); history.replaceState(null, '', location.pathname); }
+const token = localStorage.getItem(KEY) || '';
+let mode = 'home';     // home, film, more (a window), going (a film is starting), viewer, saver
+let tab = 'films', zone = 'content', lastKey = Date.now();
+let DATA = null, OFF = false, HERE = false, NAME = '', VER = '', PI = '';
+function boot() {}     // ui.js calls this when a sign-in has ended; a TV has none
 
-  // ---------------------------------------------------------------- detail and play
-  const openDetail = it => {
-    detailItem = it; mode = 'detail'; dfocus = 0;
-    const resume = it.pos > 60 && it.dur && it.pos < it.dur - 120;
-    $('#detail').innerHTML = `<img class="poster" src="${art(it)}" alt="">
-      <div><h1>${esc(it.title)}</h1><div class="meta">${meta(it)}</div>${it.overview ? `<p>${esc(it.overview)}</p>` : ''}
-      <div class="btns">${resume ? `<div class="btn" data-a="resume">▶ Resume from ${clock(it.pos)}</div><div class="btn" data-a="start">↺ From the start</div>` : '<div class="btn" data-a="start">▶ Play</div>'}<div class="btn" data-a="back">Back</div></div>
-      <div class="file">${esc(it.share)} / ${esc(it.path)}</div></div>`;
-    $('#detail').hidden = false; drawDetail();
-  };
-  const drawDetail = () => document.querySelectorAll('#detail .btn').forEach((b, i) => b.classList.toggle('focus', i === dfocus));
-  const closeDetail = () => { $('#detail').hidden = true; mode = 'home'; };
-  const play = async (it, resume) => {
-    toast(`Starting ${it.title}…`);
-    try { await api('api/tv/play', {method: 'POST', body: {share: it.share, path: it.path, resume}}); closeDetail(); }
-    catch (e) { toast(e.message); }
-  };
+async function call(path, body) {
+  let r;
+  try { r = await fetch(path, {cache: 'no-store', method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: {'X-Stratum': '1', 'X-Stratum-TV': token, 'X-Stratum-Panel': token, ...(body ? {'Content-Type': 'application/json'} : {})}}); }
+  catch (e) { throw new ApiError('Can’t reach the server. Is it on?', 0); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(d.error || r.statusText, r.status);
+  return d;
+}
+// Pictures can't send this TV's key along, so it is in their address. v: the browser keeps a picture until this changes.
+const art = (x, want, v) => 'api/tv/art?' + qs({share: x.share, path: x.path, want, tv: token, v: v || x.mtime || 1});
+const poster = i => ((i.meta || {}).poster ? art(i, 'poster', i.meta.poster) : art(i, 'thumb'));
+const rem = () => parseFloat(getComputedStyle(html).fontSize);
 
-  // ---------------------------------------------------------------- tabs
-  const TABS = ['films', 'overview', 'files'];
-  let tab = 'films', zone = 'content';
-  const drawTabs = () => {
-    document.querySelectorAll('#tabs span').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
-    $('#tabs').classList.toggle('focus', zone === 'tabs');
-    TABS.forEach(t => { $('#' + t).hidden = t !== tab; });
-    document.body.classList.toggle('no-bd', tab !== 'films');
-  };
-  const showTab = t => {
-    tab = t; drawTabs();
-    if (t === 'overview') drawOverview();
-    if (t === 'files' && !fm.loaded) fmLoad('', '');
-  };
+// -------------------------------------------------------------------- films
+/* Rows of films. The row you are in always stands at the same height; the ones above it are out of sight. The picture and
+   the text on top belong to the film you are on. */
+let ROWS = [], R = 0, SIG = '';
+const FIT = {p: 7, w: 4}, STEP = {p: 12.1, w: 21.3};   // whole cards on the screen, and the width of one with its gap in rem
+const row = () => ROWS[R], item = () => { const r = row(); return r && r.list[r.c]; };
 
-  // ---------------------------------------------------------------- advanced overview
-  const fmtB = b => { b = b || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i]; };
-  const rate = b => fmtB(b) + '/s';
-  const col = p => p >= 90 ? 'var(--bad)' : p >= 75 ? 'var(--warn)' : 'var(--accent)';
-  const ring = (pct, color) => { const r = 42, c = 2 * Math.PI * r; return `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="9"/>
-    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${c * Math.min(pct, 100) / 100} ${c}" transform="rotate(-90 50 50)"/>
-    <text x="50" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">${Math.round(pct)}%</text></svg>`; };
-  const line = (series, max) => {
-    const W = 600, H = 120, m = max || Math.max(1, ...series.flatMap(s => s.data));
-    const path = d => d.map((v, i) => `${(i / Math.max(d.length - 1, 1) * W).toFixed(1)},${(H - v / m * (H - 8)).toFixed(1)}`).join(' ');
-    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${[0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="rgba(255,255,255,.06)"/>`).join('')}
-      ${series.map(s => `<polyline fill="none" stroke="${s.color}" stroke-width="2.4" vector-effect="non-scaling-stroke" points="${path(s.data)}"/>`).join('')}</svg>`;
+function makeRows(items) {
+  const rows = [], add = (key, title, list, o) => list.length && rows.push({key, title, list, c: 0, x: 0, ...o}), of = i => i.share + '\n' + ((i.meta || {}).title || i.folder);
+  nameVideos(items);
+  // what you were in the middle of; and when you finished an episode, the one after it
+  const go = items.filter(half), series = new Map();
+  items.forEach(i => { if (i.epn) { if (!series.has(of(i))) series.set(of(i), []); series.get(of(i)).push(i); } });
+  series.forEach(l => {
+    l.sort((a, b) => (a.meta.episode < b.meta.episode ? -1 : 1));
+    const at = l.reduce((m, i, n) => (i.t && (m < 0 || i.t > l[m].t) ? n : m), -1), last = l[at], nx = l[at + 1];
+    if (last && nx && last.dur && last.pos >= last.dur * .93 && !half(nx)) { nx.next = last.t; go.push(nx); }
+  });
+  add('go', 'Continue watching', go.sort((a, b) => (b.next || b.t) - (a.next || a.t)).slice(0, 12), {wide: true, go: true});
+  const seen = new Set(), fresh = [...items].sort((a, b) => b.mtime - a.mtime).filter(i => { const k = i.epn ? of(i) : keyOf(i); return !seen.has(k) && seen.add(k); });
+  if (items.length > 8) add('new', 'Recently added', fresh.slice(0, 14), {});
+  shelves(items).forEach(s => add(s.key, s.name, s.list, {wide: s.wide, tv: s.rank === 1}));
+  return rows;
+}
+function filmCard(i, r) {
+  const m = i.meta || {}, h = half(i), left = h ? `${runtime(i.dur - i.pos)} left` : '';
+  const small = r.go ? (h ? left : `Next: ${i.epn.toLowerCase()}`) : left || (r.tv ? (i.dur && i.pos >= i.dur * .93 ? 'Watched' : '') : when(i.mtime, false));
+  return `<div class="t-c${r.wide ? ' w' : ''}"><div class="pic">${icon('film')}<img data-hide alt="" data-src="${esc(r.wide ? art(i, 'thumb') : poster(i))}">${!r.wide && !m.poster ? `<span class="made">${esc(i.title)}</span>` : ''}${h ? `<i class="prog"><i style="width:${(i.pos / i.dur * 100).toFixed(1)}%"></i></i>` : ''}</div>${r.wide ? `<b class="cut">${esc(r.tv ? i.epn : i.title)}</b><small class="cut">${esc(small)}</small>` : ''}</div>`;
+}
+function drawRows(rows) {
+  const sig = JSON.stringify(rows.map(r => [r.key, r.title, r.list.map(i => [i.share, i.path, i.title, i.pos, i.dur, (i.meta || {}).poster])]));
+  if (sig === SIG) return; SIG = sig;
+  const was = new Map(ROWS.map(r => [r.key, r])), on = row() && row().key;
+  rows.forEach(r => { const o = was.get(r.key); if (!o) return; const k = o.list[o.c] && keyOf(o.list[o.c]), n = r.list.findIndex(i => keyOf(i) === k); r.c = n >= 0 ? n : Math.min(o.c, r.list.length - 1); r.x = o.x; });
+  ROWS = rows; R = Math.max(0, rows.findIndex(r => r.key === on)); DRAWN = performance.now();
+  const box = $('#rows');
+  box.innerHTML = rows.map(r => `<section class="t-r"><h2>${esc(r.title)}</h2><div class="t-s">${r.list.map(i => filmCard(i, r)).join('')}</div></section>`).join('');
+  [...box.children].forEach((e, n) => { const r = ROWS[n]; r.el = e; r.strip = e.lastElementChild; r.cards = [...r.strip.children]; });
+  measure(); place(true);
+}
+function measure() { ROWS.forEach(r => { r.y = r.el.offsetTop; }); }
+const name = i => `<h1${i.title.length > 17 ? ' class="long"' : ''}>${esc(i.title)}</h1>`;
+// Put everything where it belongs for the film you are on.
+function place(jump) {
+  const r = row(); if (!r) return;
+  const n = r.wide ? FIT.w : FIT.p, box = $('#rows'), end = Math.max(0, r.list.length - n);
+  r.x = clamp(clamp(r.x, r.c - n + 2, r.c - 1), 0, end);
+  if (jump) html.classList.add('still');
+  r.strip.style.transform = `translateX(${-r.x * (r.wide ? STEP.w : STEP.p)}rem)`;
+  box.style.transform = `translateY(${-r.y}px)`;
+  ROWS.forEach((o, i) => { o.el.classList.toggle('past', i < R); o.el.classList.toggle('off', i > R + 2 || i < R - 1); });
+  ROWS.slice(Math.max(0, R - 1), R + 3).forEach(o => { const m = o.wide ? 5 : 8; o.cards.slice(Math.max(0, o.x - 3), o.x + m + 3).forEach(c => { const g = $('img[data-src]', c); if (g) { g.src = g.dataset.src; g.removeAttribute('data-src'); } }); });
+  mark(); about(r.list[r.c]);
+  if (jump) { void box.offsetHeight; html.classList.remove('still'); }
+}
+let HIT = null;
+function mark() {
+  const r = row(), c = tab === 'films' && zone === 'content' && r ? r.cards[r.c] : null;
+  if (HIT === c) return; if (HIT) HIT.classList.remove('on'); HIT = c; if (c) c.classList.add('on');
+}
+const facts = (i, more = []) => { const m = i.meta || {}; return [i.ep || (!m.year && esc(baseOf(i.folder || '') || i.share)), m.year, m.rating && `<span class="star">${m.rating.toFixed(1)}</span>`, ...more, !m.year && !i.ep && `Added ${whenL(i.mtime, false)}`].filter(Boolean).map(x => `<span>${x}</span>`).join(''); };
+let ABOUT = '';
+function about(i) {
+  const k = i ? keyOf(i) + i.pos : ''; if (k === ABOUT) return; ABOUT = k; if (FLY) FLY();
+  const box = $('#hero'), old = box.lastElementChild, el = document.createElement('div');
+  while (box.children.length > 1) box.firstElementChild.remove();
+  if (i) {
+    el.innerHTML = `${name(i)}<div class="t-m">${facts(i, [half(i) ? '' : i.dur ? runtime(i.dur) : ''])}</div>${(i.meta || {}).overview ? `<p class="t-o">${esc(i.meta.overview)}</p>` : ''}${half(i) ? `<div class="t-left"><div class="meter"><i style="width:${(i.pos / i.dur * 100).toFixed(1)}%"></i></div><span>${runtime(i.dur - i.pos)} left</span></div>` : ''}`;
+    box.append(el); anim(el, [{opacity: 0}, {opacity: 1}], {duration: 260, easing: 'ease-out'});
+  }
+  if (old) anim(old, [{opacity: 1}, {opacity: 0}], {duration: 110, easing: 'linear'}, {fill: 'both'}).then(() => old.remove());
+  picture(i);
+}
+// The large picture follows when you rest on a film, so it never slows a press down.
+const ART = {key: '', t: 0, img: null};
+function picture(i, wait = 210) {
+  const k = i ? keyOf(i) : ''; if (k === ART.key) return; ART.key = k; clearTimeout(ART.t);
+  if (ART.img) { ART.img.onload = ART.img.onerror = null; ART.img.src = ''; ART.img = null; }   // stop loading the one you left
+  const box = $('#art'), show = img => {
+    const old = [...box.children]; if (img) { box.append(img); anim(img, [{opacity: 0}, {opacity: 1}], {duration: 620, easing: 'ease-out'}); }
+    if (old.length) setTimeout(() => old.forEach(o => (img ? o.remove() : anim(o, [{opacity: 1}, {opacity: 0}], {duration: 400}, {fill: 'both'}).then(() => o.remove()))), img ? 640 : 0);
   };
-  const drawOverview = () => {
-    const s = stats; if (!s || tab !== 'overview') return;
-    const h = s.host || {}, cpu = s.cpu || {}, mem = s.memory || {}, hist = s.history || {}, e = s.energy, g = (s.gpus || [])[0];
-    const pkg = (s.temperatures || []).find(x => /package|tctl|tdie/i.test(x.label));
-    const net = (s.network || []).reduce((a, n) => ({rx: a.rx + n.rx_rate, tx: a.tx + n.tx_rate}), {rx: 0, tx: 0});
-    const up = h.uptime_seconds || 0, upStr = up > 86400 ? Math.floor(up / 86400) + ' d ' + Math.floor(up % 86400 / 3600) + ' h' : Math.floor(up / 3600) + ' h ' + Math.floor(up % 3600 / 60) + ' m';
-    const vols = (s.shares || []).filter(x => !x.missing).map(x => ({n: x.name, p: x.percent, f: x.free, t: x.total}));
-    const al = s.alerts || [];
-    const prices = (e && e.prices_today) || [], pmax = Math.max(...prices.filter(x => x != null), 0.01);
-    $('#ov').innerHTML = `
-      <div class="card2 c3"><h3>Processor <span>${cpu.per_core ? cpu.per_core.length : ''} threads</span></h3>
-        <div class="ring">${ring(cpu.percent || 0, col(cpu.percent || 0))}<div class="kv"><span>load</span><b>${(cpu.load || []).map(x => x.toFixed(2)).join(' ')}</b>
-          <span>temp</span><b>${pkg ? pkg.celsius.toFixed(0) + '°C' : '—'}</b><span>power</span><b>${cpu.power_w != null ? cpu.power_w.toFixed(0) + ' W' : '—'}</b></div></div>
-        <div class="cores">${(cpu.per_core || []).map(v => `<i style="height:${Math.max(v, 3)}%;background:${col(v)}"></i>`).join('')}</div></div>
-      <div class="card2 c3"><h3>Memory <span>${fmtB(mem.total)}</span></h3>
-        <div class="ring">${ring(mem.percent || 0, col(mem.percent || 0))}<div class="kv"><span>used</span><b>${fmtB(mem.used)}</b><span>free</span><b>${fmtB(mem.available)}</b>
-          <span>swap</span><b>${mem.swap_total ? fmtB(mem.swap_used) : 'off'}</b></div></div></div>
-      <div class="card2 c3"><h3>Network <span>${esc((s.network || [])[0] ? s.network[0].iface : '')}</span></h3>
-        <div class="kv" style="margin-bottom:.5vw"><span style="color:var(--accent)">↓ down</span><b>${rate(net.rx)}</b><span style="color:var(--warn)">↑ up</span><b>${rate(net.tx)}</b></div>
-        <div class="chart">${line([{data: hist.rx || [], color: 'var(--accent)'}, {data: hist.tx || [], color: 'var(--warn)'}])}</div></div>
-      <div class="card2 c3"><h3>${g ? 'Graphics card' : 'Host'} <span>${g ? esc(g.name) : ''}</span></h3>
-        ${g ? `<div class="big">${g.temp != null ? g.temp.toFixed(0) : '—'}<small>°C</small></div><div class="kv" style="margin-top:.6vw"><span>power</span><b>${g.power_estimated ? '≈' : ''}${g.power != null ? g.power.toFixed(0) : '—'} W</b>
-          <span>load</span><b>${g.load != null ? g.load.toFixed(0) + '%' : '—'}</b><span>video engine</span><b>${g.encoder != null ? Math.max(g.encoder, g.decoder || 0).toFixed(0) + '%' : '—'}</b></div>`
-          : `<div class="kv"><span>host</span><b>${esc(h.hostname)}</b><span>os</span><b>${esc(h.os)}</b><span>up</span><b>${upStr}</b></div>`}</div>
-      <div class="card2 c8"><h3>CPU &amp; memory · last 2 minutes <span><span style="color:var(--accent)">■</span> cpu <span style="color:var(--ok)">■</span> memory</span></h3>
-        <div class="chart">${line([{data: hist.cpu || [], color: 'var(--accent)'}, {data: hist.mem || [], color: 'var(--ok)'}], 100)}</div></div>
-      <div class="card2 c4"><h3>Power &amp; cost <span>${e ? esc(e.currency || '') : ''}</span></h3>
-        ${e ? `<div class="big">${Math.round(e.watts)}<small>W</small></div><div class="kv" style="margin-top:.5vw"><span>today</span><b>${(e.today.cost || 0).toFixed(2)} kr</b>
-          <span>this month</span><b>${((e.month || {}).cost || 0).toFixed(0)} kr</b><span>price now</span><b>${e.price_now != null ? e.price_now.toFixed(2) + ' kr/kWh' : '—'}</b></div>
-          <div class="prices">${prices.map((p, i) => `<i style="height:${p == null ? 5 : Math.max(p / pmax * 100, 5)}%;background:${i === e.hour_now ? 'var(--accent)' : 'var(--line)'}"></i>`).join('')}</div>` : '<div class="sub">not measured</div>'}</div>
-      <div class="card2 c4"><h3>Storage <span>${vols.length} shares</span></h3><div class="bars">${vols.slice(0, 5).map(v => `<div class="b"><div><span>${esc(v.n)}</span><span>${fmtB(v.f)} free · ${Math.round(v.p)}%</span></div>
-        <div class="meter"><i style="width:${v.p}%;background:${col(v.p)}"></i></div></div>`).join('')}</div></div>
-      <div class="card2 c4"><h3>Disk health <span>${(s.disk_health || []).length} disks</span></h3><div class="list">${(s.disk_health || []).map(d => `<div><span>${esc(d.model)}</span>
-        <b style="color:${d.status === 'ok' ? 'var(--ok)' : d.status === 'fail' ? 'var(--bad)' : 'var(--warn)'}">${d.life_left != null ? d.life_left + '%' : d.status}${d.temp != null ? ' · ' + d.temp + '°' : ''}</b></div>`).join('') || '<div class="sub">waiting for the first check</div>'}</div></div>
-      <div class="card2 c4"><h3>System <span>up ${upStr}</span></h3>
-        ${al.length ? al.slice(0, 3).map(a => `<div class="alertline ${a.severity === 'crit' ? 'crit' : ''}">⚠ ${esc(a.title)}</div>`).join('') : '<div class="alertline" style="color:var(--ok)">✓ all systems normal</div>'}
-        <div style="margin-top:.7vw">${(s.services || []).map(v => `<span class="pill ${v.state === 'active' ? 'good' : v.state === 'failed' ? 'bad' : ''}">${esc(v.name)}</span>`).join('')}</div>
-        <div class="kv" style="margin-top:.6vw">${s.devices ? `<span>devices online</span><b>${s.devices.online}</b>` : ''}${(s.fans || []).slice(0, 2).map(f => `<span>${esc(f.label)}</span><b>${f.rpm} rpm</b>`).join('')}
-          ${s.updates && s.updates.pending ? `<span>updates</span><b>${s.updates.pending} waiting</b>` : ''}${(s.now || []).slice(0, 2).map(n => `<span>▶ ${esc((n.device || '').split(' · ')[0])}</span><b>${esc(n.name.replace(/\.[^.]+$/, ''))}</b>`).join('')}</div></div>`;
-  };
+  if (!i) return show(null);
+  ART.t = setTimeout(() => {
+    const img = ART.img = new Image(); img.alt = '';
+    img.onload = async () => { try { await img.decode(); } catch (e) {} if (ART.img === img) { ART.img = null; show(img); } };
+    img.onerror = () => { if (ART.img === img) { ART.img = null; show(null); } };
+    img.src = art(i, 'still', i.mtime);
+  }, wait);
+}
+async function loadFilms() {
+  try {
+    const d = await call('api/tv/library'); NAME = d.tv; const rows = makeRows(d.items);
+    if (rows.length) return drawRows(rows);
+    ROWS = []; SIG = ''; about(null); $('#rows').innerHTML = '';
+    $('#hero').innerHTML = `<div><h1>${d.scanning ? 'Looking for films' : 'No films yet'}</h1><p class="t-o">${d.scanning ? 'Stratum is looking through your folders. They show up here in a moment.' : 'On your computer, open Stratum, go to Videos and press Upload. They show up here by themselves.'}</p></div>`;
+    if (d.scanning) setTimeout(loadFilms, 4000);
+  } catch (e) { if (!ROWS.length) { $('#hero').innerHTML = `<div><h1>No films right now</h1><p class="t-o">${esc(said(e))}</p></div>`; setTimeout(loadFilms, 6000); } }
+}
+function filmKey(k) {
+  const r = row(); if (!r) { if (k === 'up' || k === 'back') toTabs(); return; }
+  if (k === 'enter') return openFilm(item());
+  if (k === 'back') return R || r.c ? (R = 0, row().c = 0, place()) : toTabs();   // first to the top, then to the tabs
+  if (k === 'up') { if (!R) return toTabs(); R--; }
+  else if (k === 'down') { if (R === ROWS.length - 1) return; R++; }
+  else { const c = clamp(r.c + (k === 'left' ? -1 : 1), 0, r.list.length - 1); if (c === r.c) return nudge(r.cards[c], k === 'left' ? -1 : 1); r.c = c; }
+  place();
+}
+// Nothing more on that side: a small push back, so you know the press was heard.
+const nudge = (el, d, axis = 'X') => anim(el, [{translate: '0'}, {translate: axis === 'X' ? `${d * .7}rem 0` : `0 ${d * .7}rem`}, {translate: '0'}], {duration: 260, easing: 'ease-out'});
 
-  // ---------------------------------------------------------------- file manager (read-only)
-  const fm = {share: '', path: '', entries: [], focus: 0, loaded: false};
-  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const ICON = {dir: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
-    video: svg('<rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/>'),
-    audio: svg('<circle cx="7" cy="17" r="3"/><circle cx="18" cy="15" r="3"/><path d="M10 17V5l11-2v12"/>'),
-    image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>'),
-    file: svg('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'),
-    drive: svg('<rect x="3" y="12" width="18" height="8" rx="2"/><path d="M5 12 7 4h10l2 8M7 16h.01"/>')};
-  const fmLoad = async (share, path, focusName) => {
+// ------------------------------------------------------------ one film
+/* The same picture grows over the whole screen, the title moves with it, and the buttons come. */
+let FILM = null;
+function openFilm(i) {
+  if (!i) return; if (FLY) FLY();
+  mode = 'film'; const h = half(i), box = $('#film'), from = $('#hero h1'), a = from && from.getBoundingClientRect();
+  FILM = {i, b: 0, info: null};
+  box.innerHTML = `${name(i)}<div class="t-m" id="f-m">${facts(i)}</div>${(i.meta || {}).overview ? `<p class="t-o">${esc(i.meta.overview)}</p>` : ''}
+    <div class="t-btns">${[h && ['resume', 'play', 'Resume', `${runtime(i.dur - i.pos)} left`], ['start', h ? 'refresh' : 'play', h ? 'Start over' : 'Play'], ['back', 'left', 'Back']].filter(Boolean).map(([k, ic, t, s]) => `<span class="t-btn" data-a="${k}">${icon(ic)}<b>${t}</b>${s ? `<small>${s}</small>` : ''}</span>`).join('')}</div><p class="t-ends" id="f-e"></p>`;
+  box.hidden = false; html.classList.add('in-film'); picture(i, 0); button();
+  const t = $('h1', box), b = t.getBoundingClientRect();
+  if (a && a.width) anim(t, travel({transform: `translate(${a.left - b.left}px,${a.top - b.top}px) scale(${(a.width / b.width).toFixed(4)})`}, {transform: 'none'}, from, t), 'smooth', {duration: 720});
+  [...box.children].slice(1).forEach((e, n) => anim(e, [{opacity: 0, transform: 'translateY(1.4rem)'}, {opacity: 1, transform: 'none'}], 'smooth', {delay: 140 + n * 55, duration: 620}));
+  call('api/tv/info?' + qs({share: i.share, path: i.path})).then(d => {
+    if (!FILM || FILM.i !== i) return; FILM.info = d; const l = [...new Set(d.subtitles.map(s => s.label.split('.')[0]))].slice(0, 3);
+    const m = $('#f-m'); m.innerHTML = facts(i, [d.duration ? runtime(d.duration) : '', quality(d) && `<i class="t-q">${quality(d)}</i>`, l.length && `<i class="t-q">Subtitles</i>`]);
+    ends();
+  }).catch(() => {});
+}
+// A title's way from one place to the other. In the light looks its colour changes too, as a film's page is dark.
+const travel = (a, b, from, to) => { const x = getComputedStyle(from).color, y = getComputedStyle(to).color; return x === y ? [a, b] : [{...a, color: x}, {...b, color: y}]; };
+function button() { $$('.t-btn').forEach((e, n) => e.classList.toggle('on', n === FILM.b)); ends(); }
+function ends() {   // "Ends at 23:41": from where the button you are on starts
+  const e = $('#f-e'), on = $('.t-btn.on'), d = (FILM.info || {}).duration || FILM.i.dur; if (!e || !on) return;
+  e.textContent = d && on.dataset.a !== 'back' ? `Ends at ${hm(Date.now() / 1000 + d - (on.dataset.a === 'resume' ? FILM.i.pos : 0))} if you start now` : ' ';
+}
+// The same way back: the title returns to its place on top of the rows.
+let FLY = null;
+function closeFilm() {
+  if (!FILM) return; FILM = null; mode = 'home';
+  const box = $('#film'), t = $('h1', box), to = $('#hero h1'), now = getComputedStyle(t).transform; html.classList.remove('in-film'); t.getAnimations().forEach(a => a.cancel());
+  const a = to && to.getBoundingClientRect(), b = t.getBoundingClientRect();
+  [...box.children].slice(1).forEach(e => { const o = getComputedStyle(e).opacity; anim(e, [{opacity: o}, {opacity: 0}], {duration: 110, easing: 'linear'}, {fill: 'both'}); });
+  if (to) to.style.visibility = 'hidden';
+  FLY = () => { FLY = null; if (to) to.style.visibility = ''; if (!FILM) { box.hidden = true; box.innerHTML = ''; } };
+  const me = FLY; anim(t, a && a.width ? travel({transform: now}, {transform: `translate(${a.left - b.left}px,${a.top - b.top}px) scale(${(a.width / b.width).toFixed(4)})`}, t, to) : [{opacity: 1}, {opacity: 0}], 'smooth', {duration: 560, fill: 'both'}).then(() => { if (FLY === me) me(); });
+}
+function pageKey(k) {
+  const l = $$('.t-btn');
+  if (k === 'back' || k === 'up') return closeFilm();
+  if (k === 'left' || k === 'right') { const b = clamp(FILM.b + (k === 'left' ? -1 : 1), 0, l.length - 1); if (b === FILM.b) return nudge(l[b], k === 'left' ? -1 : 1); FILM.b = b; return button(); }
+  if (k === 'enter') { const a = l[FILM.b].dataset.a; anim(l[FILM.b], [{scale: '1'}, {scale: '.94'}, {scale: '1'}], {duration: 240, easing: 'ease-out'}); return a === 'back' ? closeFilm() : play(FILM.i, a === 'resume' ? FILM.i.pos : 0); }
+}
+// The Pi's player takes a moment to open. Until then: a calm dark screen that says what is going on.
+async function play(i, pos) {
+  const was = mode, g = $('#going'); mode = 'going';
+  g.innerHTML = `<div>${SPIN}<b>Starting ${esc(i.title)}</b></div>`; g.hidden = false; anim(g, [{opacity: 0}, {opacity: 1}], {duration: 380, easing: 'ease-out'});
+  const end = bad => { if (mode !== 'going') return; mode = was; anim(g, [{opacity: 1}, {opacity: 0}], {duration: 260}, {fill: 'both'}).then(() => { if (mode !== 'going') g.hidden = true; g.getAnimations().forEach(a => a.cancel()); }); if (bad) toast(bad, true); };
+  try { await call('api/tv/play', {share: i.share, path: i.path, resume: pos}); } catch (e) { return end(e.status === 409 ? 'The player on the Raspberry Pi isn’t answering. Turn the Pi off and on, then try again.' : said(e)); }
+  for (let n = 0; n < 26 && mode === 'going'; n++) { await sleep(700); await stats(); if (HERE) { await sleep(900); end(); if (was === 'film') closeFilm(); return; } }
+  end('The film didn’t start. Try again. If it happens every time, turn the Raspberry Pi off and on.');
+}
+
+// ------------------------------------------------------------------ overview
+let CPU = null, NET = null, AT = '', MORE = null;
+const box = (id, title, body, right = '') => `<section class="card v-${id}" data-v="${id}"><div class="card-h"><h2>${title}</h2><div class="right cut">${right}</div></div><div class="card-b">${body}</div></section>`;
+const figure = (id, unit, cap, cls = 'm') => `<div class="v-f"><div class="big ${cls}"><span id="${id}">–</span><small>${unit}</small></div><p class="cap" id="${id}-c">${cap}</p></div>`;
+function buildOver() {
+  $('#over').innerHTML = `<div class="v-al" id="v-al"></div><div class="v">
+    ${box('cpu', 'Processor', `<div class="v-top">${figure('v-cpu', '%', '&nbsp;', '')}<div class="cores" id="v-cores"></div>${figure('v-tmp', '°C', '')}${figure('v-cw', 'W', 'Power')}</div><div class="b-live" id="v-live"></div>`, '<span class="v-k"><i class="dot" style="background:var(--s1)"></i>Processor</span><span class="v-k"><i class="dot" style="background:var(--s3)"></i>Memory</span><span id="v-min">2 minutes</span>')}
+    ${box('gpu', '<span id="v-gt">Graphics</span>', '<div class="v-g" id="v-g"></div>')}
+    ${box('pow', 'Power and cost', '<div class="v-p" id="v-p"></div><div class="hours" id="v-h"></div><div class="scale-l" id="v-hl"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>')}
+    ${box('mem', 'Memory', `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42"/><circle class="on" id="v-ring" cx="50" cy="50" r="42" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="big s"><span id="v-mem">0</span><small>%</small></div></div><p class="cap" id="v-mc"></p>`)}
+    ${box('net', 'Network', '<div class="b-two"><div><p class="cap"><i class="dot" style="background:var(--s1)"></i>Download</p><div class="big s" id="v-rx"><span>–</span><small class="u"></small></div></div><div><p class="cap"><i class="dot" style="background:var(--s2)"></i>Upload</p><div class="big s" id="v-tx"><span>–</span><small class="u"></small></div></div></div><div class="b-live" id="v-nl"></div>', '<span id="v-ip"></span>')}
+    ${box('sto', 'Storage', '<div class="pg" id="v-s"></div>', '<span class="pg-d" id="v-sd"></span>')}
+    ${box('hw', 'System', '<div class="pg" id="v-hw"></div>', '<span class="pg-d" id="v-hd"></span>')}</div>`;
+  CPU = live($('#v-live'), {colors: ['var(--s1)', 'var(--s3)'], max: 100}); NET = live($('#v-nl'), {colors: ['var(--s1)', 'var(--s2)'], floor: 50000}); PG.clear();
+}
+const gauge = (name, v) => `<div class="v-m"><span>${name}</span>${meter(v || 0, 'thin')}<b>${v == null ? '–' : Math.round(v) + '%'}</b></div>`;
+function drawOver() {
+  const s = DATA; if (!s || tab !== 'over') return; if (!CPU) buildOver();
+  const H = s.history, seq = H.seq || Math.floor(s.time / 2), m = s.memory, T = s.temperatures, t = T.find(x => /package|pkg|tctl|tdie/i.test(x.label)) || T[0], h = s.host, e = s.energy, G = s.gpus || [];
+  // what needs a look comes first, in the colour of a warning
+  const al = things(s.alerts), show = al.slice(0, 2), cut = a => { const i = a.title.indexOf(': '); return i > 0 ? [a.title.slice(0, i), `${a.title.slice(i + 2)}. ${a.message || ''}`] : [a.title, a.message || '']; };
+  morph($('#v-al'), show.map(a => `<div class="v-a ${a.severity}" data-key="${esc(a.key || a.title)}">${icon(a.severity === 'info' ? 'bell' : 'alert')}<div><b>${esc(cut(a)[0])}</b><p>${esc(cut(a)[1])}</p></div></div>`).join('') + (al.length > 2 ? `<div class="v-a more" data-key="more"><b>and ${al.length - 2} more</b></div>` : ''));
+  $('#over').classList.toggle('al', !!show.length);
+  // processor and memory
+  num($('#v-cpu'), H.cpu.length > 1 ? H.cpu[H.cpu.length - 2] : s.cpu.percent); $('#v-cpu-c').textContent = `Load ${s.cpu.load.map(x => x.toFixed(1)).join('  ')}`;
+  const cores = $('#v-cores'), P = s.cpu.per_core; if (cores.children.length !== P.length) cores.innerHTML = '<span><i></i></span>'.repeat(P.length); cores.hidden = P.length > 24;
+  P.forEach((p, i) => { const c = cores.children[i]; c.firstChild.style.transform = `scaleY(${Math.max(p, 4) / 100})`; c.className = p >= 92 ? 'hot' : ''; });
+  num($('#v-tmp'), t && t.celsius); $('#v-tmp-c').textContent = t ? tempWord(t.celsius) : ''; $('#v-tmp').closest('.v-f').className = 'v-f ' + heat(t && t.celsius); $('#v-tmp').closest('.v-f').hidden = !t;
+  num($('#v-cw'), s.cpu.power_w); $('#v-cw').closest('.v-f').hidden = s.cpu.power_w == null;
+  CPU.set([H.cpu, H.mem], seq);
+  num($('#v-mem'), m.percent); $('#v-ring').style.strokeDashoffset = RING * (1 - m.percent / 100); $('#v-ring').setAttribute('class', 'on ' + lvl(m.percent));
+  $('#v-mc').innerHTML = `${bytes(m.used)} of ${round(bytes(m.total))}`.replace(/ (\wB) of (\S+ \1)/, ' of $2') + (m.swap_total ? `<i>Swap ${bytes(m.swap_used)}</i>` : '');
+  // network
+  speed($('#v-rx'), s.network.reduce((a, n) => a + n.rx_rate, 0)); speed($('#v-tx'), s.network.reduce((a, n) => a + n.tx_rate, 0)); NET.set([H.rx, H.tx], seq); $('#v-ip').textContent = (h.ips || [])[0] || '';
+  // graphics cards; without one, facts about this computer
+  $('#v-gt').textContent = G.length > 1 ? 'Graphics cards' : G.length ? 'Graphics card' : 'This server';
+  morph($('#v-g'), G.length ? G.slice(0, 2).map((g, i) => `<div class="v-gc" data-key="g${i}"><div class="v-gn"><b class="cut">${esc(shortGpu(g.name))}</b><span>${g.power != null ? Math.round(g.power) + ' W' : ''}</span></div><div class="v-gb"><div class="big s ${heat(g.temp)}">${g.temp != null ? Math.round(g.temp) : '–'}<small>°C</small></div><div>${gauge('Load', g.load)}${gauge('Video', g.encoder == null ? null : Math.max(g.encoder, g.decoder || 0))}</div></div></div>`).join('')
+    : kv([['Name', esc(h.hostname)], ['Processor', esc(shortCpu(h.cpu_model))], ['System', esc(h.os.replace('GNU/Linux ', '').replace(/ \(.*/, ''))], ['On for', span(h.uptime_seconds)]]));
+  $('#v-g').classList.toggle('one', G.length === 1);
+  // power
+  $('.v-pow').hidden = !e; $('.v-gpu').style.gridColumn = e ? '' : 'span 6';
+  if (e) {
+    const b = hours(e), c = kr(e.currency), d = v => v.toFixed(v < 100 ? 2 : 0);
+    morph($('#v-p'), [[Math.round(e.watts), 'W', e.measured ? 'Right now' : 'About, now'], [e.today ? d(e.today.cost) : '–', c, 'Today'], [e.month ? d(e.month.cost) : '–', c, 'This month'], [e.price_now != null ? e.price_now.toFixed(2) : '–', c, 'Per kWh now']].map(([v, u, l]) => `<div class="v-f"><div class="big s">${v}<small>${u}</small></div><p class="cap">${l}</p></div>`).join(''));
+    morph($('#v-h'), b); $('#v-hl').hidden = $('#v-h').hidden = !b;
+  }
+  // storage: a full disk first
+  const vols = volumes(s).map((v, i) => [v.missing ? 0 : v.percent >= 85 ? 1 : 2, i, v]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  pages($('#v-s'), vols.map(v => `<div class="vol" data-key="${esc(v.key)}"><div class="row between"><b class="cut">${v.names.map(esc).join(' and ')}</b>${v.missing ? '<span class="bad nowrap">Folder missing</span>' : `<span class="dim nowrap">${bytes(v.free)} free</span>`}</div>${meter(v.missing ? 0 : v.percent)}</div>`), $('#v-sd'), '<p class="cap">No disks yet</p>');
+  // everything else, problems first
+  const up = s.services.filter(v => v.state === 'active').length, down = s.services.filter(v => !['active', 'unknown'].includes(v.state)), u = s.updates || {}, dv = s.devices, now = (s.now || []).filter(n => !mine(n))[0];
+  const fact = (k, ic, name, v, st = '') => ({st, h: `<div class="hw ${st}" data-key="x${k}">${icon(ic)}<span class="cut">${esc(name)}</span><b class="cut">${v}</b></div>`});
+  const l = [now && fact('now', 'play', (now.meta || {}).title || trackTitle(now.name), esc(now.device || 'Playing')),
+    s.services.length && fact('srv', 'gear', 'Services', down.length ? `${esc(down[0].name)} ${down[0].state === 'failed' ? 'has failed' : 'is stopped'}` : `${up} running`, down.length ? 'warn' : ''),
+    dv && fact('dev', 'wifi', 'Devices at home', `${dv.online} online`), u.pending != null && fact('upd', 'download', 'Updates', u.reboot_required ? 'Restart needed' : u.pending ? `${u.pending} ready` : 'Up to date'), fact('up', 'power', 'On for', span(h.uptime_seconds, true)),
+    ...hardware(s).filter(r => !/data-key="g\d/.test(r.h))].filter(Boolean);
+  const w = {bad: 0, warn: 1}; pages($('#v-hw'), l.map((r, i) => [w[r.st] ?? 2, i, r.h]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]), $('#v-hd')); spin($('#v-hw'));
+  if (MORE) { const b = $('.v-more', MORE.d); if (b) { morph(b, DETAIL[MORE.kind](s)); spin(b); } }
+}
+const tiles = () => $$('#over .v>.card').filter(e => !e.hidden);
+function pick(id) { AT = id; $$('#over .card').forEach(e => e.classList.toggle('on', zone === 'content' && e.dataset.v === id)); }
+function overKey(k) {
+  const all = tiles(), me = all.find(e => e.dataset.v === AT);
+  if (k === 'back') return toTabs(); if (!me) return pick(all[0].dataset.v);
+  if (k === 'enter') return more(AT === 'gpu' && !(DATA.gpus || []).length ? 'cpu' : AT === 'gpu' ? 'hw' : AT, me);
+  const a = me.getBoundingClientRect(), mid = r => [r.left + r.width / 2, r.top + r.height / 2], [x, y] = mid(a);
+  const best = all.filter(e => e !== me).map(e => { const r = e.getBoundingClientRect(), [u, v] = mid(r); return {e, r, dx: u - x, dy: v - y}; })
+    .filter(o => (k === 'left' ? o.dx < 0 && Math.abs(o.dy) < a.height / 2 : k === 'right' ? o.dx > 0 && Math.abs(o.dy) < a.height / 2 : k === 'up' ? o.dy < -a.height / 2 : o.dy > a.height / 2)).sort((p, q) => Math.abs(p.dx) + Math.abs(p.dy) - Math.abs(q.dx) - Math.abs(q.dy))[0];
+  if (!best) return k === 'up' ? toTabs() : nudge(me, k === 'left' ? -1 : 1, k === 'down' ? 'Y' : 'X');
+  pick(best.e.dataset.v);
+}
+const TITLES = {cpu: 'Processor', mem: 'Memory', net: 'Network', sto: 'Storage', hw: 'Hardware', pow: 'Power and cost'};
+function more(kind, from) {
+  if (MORE || !DETAIL[kind] || !DATA) return; mode = 'more';
+  MORE = {kind, d: modal(`<h2>${TITLES[kind]}</h2><div class="v-more">${DETAIL[kind](DATA)}</div>`, {from, onClose: () => { MORE = null; if (mode === 'more') mode = 'home'; }})}; spin(MORE.d);
+  const d = MORE.d, b = $('.dlg-in', d), f = () => d.classList.toggle('dn', b.scrollTop + b.clientHeight < b.scrollHeight - 6); b.addEventListener('scroll', f, {passive: true}); f();   // more below: the last line fades
+}
+function moreKey(k) {
+  const b = $('.dlg-in', MORE.d);
+  if (k === 'up' || k === 'down') b.scrollBy({top: (k === 'up' ? -1 : 1) * b.clientHeight * .55, behavior: calm.matches ? 'auto' : 'smooth'}); else MORE.d.done();
+}
+
+// --------------------------------------------------------------------- files
+/* A long list only has the rows near you in the page. The mark glides; near the middle of the screen it stands still and the
+   list moves under it. */
+const FM = {share: '', path: '', list: null, i: 0, s: 0, els: new Map(), t: 0, busy: false}, SEE = 9, LINE = 4.4;
+const full = e => joinPath(FM.path, e.name);
+async function openDir(share, path, name = '', way = 1) {
+  if (FM.busy) return; FM.busy = true;
+  const slow = setTimeout(() => $('#files').classList.add('slow'), 350);
+  try {
+    const d = await call('api/tv/files?' + qs({share, path}));
+    Object.assign(FM, {share, path: d.path || '', list: share ? d.entries : d.shares.map(x => ({name: x.name, dir: true, top: true, free: x.free, total: x.total})), els: new Map()});
+    FM.i = Math.max(0, name ? FM.list.findIndex(x => x.name === name) : 0);
+    const f = $('#files'), at = [share && 'Files', ...(FM.path ? [share, ...FM.path.split('/')] : [share])].filter(Boolean), title = at.pop() || 'Files', first = !f.firstElementChild;
+    f.innerHTML = `<header class="fm-h"><p class="cut">${at.map(esc).join(icon('right'))}&nbsp;</p><h1 class="cut">${esc(title)}</h1></header><div class="fm-l"><i class="fm-on"></i><div class="fm-in"></div></div><aside class="fm-p" id="fm-p"></aside>`;
+    if (!FM.list.length) $('.fm-l', f).innerHTML = `<div class="fm-e">${icon('folder')}<b>This folder is empty</b></div>`;
+    rowsHere(true);
+    if (!first) [$('.fm-h', f), $('.fm-l', f)].forEach(e => anim(e, [{opacity: 0, transform: `translateX(${way * 5}rem)`}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 520}));
+  } catch (e) { toast(said(e), true); if (!FM.list) $('#files').innerHTML = `<header class="fm-h"><p>&nbsp;</p><h1>Files</h1></header>`; }
+  clearTimeout(slow); $('#files').classList.remove('slow'); FM.busy = false;
+}
+function rowsHere(jump) {
+  if (!FM.list) return; const n = FM.list.length, inn = $('.fm-in'), on = $('.fm-on'); if (!inn) return preview();
+  const s = FM.s = clamp(FM.i - 4, 0, Math.max(0, n - SEE));
+  for (let i = Math.max(0, s - 10); i < Math.min(n, s + SEE + 14); i++) if (!FM.els.has(i)) {
+    const x = FM.list[i], e = document.createElement('div'); e.className = 'fm-r'; e.style.top = i * LINE + 'rem';
+    e.innerHTML = `${x.dir ? FOLD : x.kind === 'file' || !x.kind || x.kind === 'subtitle' ? docIcon(x.name) : `<span class="fm-k ${x.kind}">${icon(kindIcon(x.kind))}</span>`}<b class="cut">${esc(x.name)}</b><small>${x.top ? `${bytes(x.free)} free` : x.dir ? '' : bytes(x.size)}</small>${x.dir ? icon('right') : ''}`;
+    FM.els.set(i, e); inn.append(e);
+  }
+  FM.els.forEach((e, i) => { if (i < s - 40 || i > s + SEE + 40) { e.remove(); FM.els.delete(i); } else e.classList.toggle('on', i === FM.i && zone === 'content'); });
+  if (jump) html.classList.add('still');
+  inn.style.transform = `translateY(${-s * LINE}rem)`; on.style.transform = `translateY(${(FM.i - s) * LINE}rem)`; on.classList.toggle('on', zone === 'content');
+  if (jump) { void inn.offsetHeight; html.classList.remove('still'); }
+  $('.fm-l').classList.toggle('up', s > 0); $('.fm-l').classList.toggle('dn', s + SEE < n);
+  preview();
+}
+function preview() {
+  clearTimeout(FM.t); const x = FM.list && FM.list[FM.i];
+  FM.t = setTimeout(() => {
+    const p = $('#fm-p'); if (!p || !x) return; const k = x.name + x.kind; if (p.dataset.k === k) return; p.dataset.k = k;
+    const pic = x.kind === 'video' || x.kind === 'image', me = {share: FM.share, path: full(x), mtime: x.mtime};
+    p.innerHTML = `<div>${pic ? `<div class="pic">${icon(kindIcon(x.kind))}<img data-hide alt="" src="${esc(art(me, 'thumb'))}"></div>` : `<div class="fm-b">${x.dir ? FOLD : x.kind === 'audio' ? `<span class="fm-k audio">${icon('audio')}</span>` : docIcon(x.name)}</div>`}<h2>${esc(x.name)}</h2><p class="cap">${x.top ? `${bytes(x.free)} free of ${bytes(x.total)}` : x.dir ? `Changed ${whenL(x.mtime, false)}` : `${bytes(x.size)}, from ${whenL(x.mtime, false)}`}</p><p class="fm-do">${x.dir ? 'Press OK to open' : {video: 'Press OK to play', audio: 'Press OK to play', image: 'Press OK to look at it'}[x.kind] || 'This kind of file opens on your computer or phone'}</p></div>`;
+    anim(p.firstElementChild, [{opacity: 0}, {opacity: 1}], {duration: 240, easing: 'ease-out'});
+  }, 200);
+}
+function fileKey(k) {
+  const n = (FM.list || []).length, x = FM.list && FM.list[FM.i];
+  if (k === 'up') { if (!FM.i) return toTabs(); FM.i--; return rowsHere(); }
+  if (k === 'down') { if (FM.i >= n - 1) return x && nudge(FM.els.get(FM.i), 1, 'Y'); FM.i++; return rowsHere(); }
+  if (k === 'back' || k === 'left') { if (!FM.share) return toTabs(); return FM.path ? openDir(FM.share, parentOf(FM.path), baseOf(FM.path), -1) : openDir('', '', FM.share, -1); }
+  if (!x) return;
+  if (x.dir) return x.top ? openDir(x.name, '') : openDir(FM.share, full(x));
+  if (k === 'right') return;
+  if (x.kind === 'video' || x.kind === 'audio') return play({share: FM.share, path: full(x), title: stem(x.name)}, 0);
+  if (x.kind === 'image') { const l = FM.list.filter(e => e.kind === 'image'); return look(l, l.indexOf(x)); }
+  nudge(FM.els.get(FM.i), 1); anim($('.fm-do'), [{opacity: 1}, {opacity: .2}, {opacity: 1}], {duration: 420, easing: 'ease-in-out'});   // the line at the right says why
+}
+
+// ------------------------------------------------------------------- pictures
+const VW = {l: [], i: 0, t: 0, run: 0};
+const raw = x => 'api/tv/raw?' + qs({share: FM.share, path: full(x), tv: token, v: x.mtime || 1});
+function look(l, i) {
+  mode = 'viewer'; Object.assign(VW, {l, i, run: 0}); const v = $('#viewer'); v.innerHTML = `<div class="vw-p"></div><div class="vw-c"><b class="cut"></b><span></span><small>OK plays them one after another</small></div>`; v.hidden = false;
+  anim(v, [{opacity: 0}, {opacity: 1}], {duration: 240, easing: 'ease-out'}); see(0);
+}
+function see(way) {
+  const x = VW.l[VW.i], box = $('.vw-p'), g = new Image(), n = VW.l.length; g.alt = ''; VW.g = g;
+  $('.vw-c b').textContent = stem(x.name); $('.vw-c span').textContent = n > 1 ? `${VW.i + 1} of ${n}` : ''; hint();
+  const show = async () => {
+    try { await g.decode(); } catch (e) {} if (VW.g !== g || mode !== 'viewer') return;
+    const old = [...box.children]; box.append(g);
+    anim(g, [{opacity: 0, transform: way && !VW.run ? `translateX(${way * 4}rem)` : 'none'}, {opacity: 1, transform: 'none'}], 'smooth', {duration: VW.run ? 1200 : 460});
+    if (VW.run) anim(g, [{scale: '1'}, {scale: '1.06'}], {duration: 9000, easing: 'linear'}, {fill: 'both'});
+    old.forEach(o => anim(o, [{opacity: 1}, {opacity: 0}], {duration: VW.run ? 1200 : 260}, {fill: 'both'}).then(() => o.remove()));
+    if (n > 1) new Image().src = raw(VW.l[(VW.i + 1) % n]);   // have the next one ready
+    clearTimeout(VW.run); if (VW.run) VW.run = setTimeout(() => { VW.i = (VW.i + 1) % n; see(1); }, 7000);
+  };
+  g.onload = show; g.onerror = () => { if (VW.g === g) { toast('This picture can’t be shown', true); if (VW.run) show(); } }; g.src = raw(x);
+}
+function hint() { const c = $('.vw-c'); c.classList.add('on'); clearTimeout(VW.t); VW.t = setTimeout(() => c.classList.remove('on'), 2800); }
+function lookKey(k) {
+  const n = VW.l.length;
+  if (k === 'left' || k === 'right') { if (n < 2) return hint(); VW.i = (VW.i + (k === 'left' ? n - 1 : 1)) % n; return see(k === 'left' ? -1 : 1); }
+  if (k === 'enter') { if (n < 2) return hint(); clearTimeout(VW.run); if (VW.run) { VW.run = 0; toast('Stopped'); } else { VW.run = 1; VW.i = (VW.i + 1) % n; see(1); } return; }
+  clearTimeout(VW.run); VW.run = 0; VW.g = null; mode = 'home'; const v = $('#viewer');
+  const at = FM.list.indexOf(VW.l[VW.i]); if (at >= 0) { FM.i = at; rowsHere(true); }   // back to the picture you ended on
+  anim(v, [{opacity: 1}, {opacity: 0}], {duration: 200}, {fill: 'both'}).then(() => { if (mode !== 'viewer') { v.hidden = true; v.innerHTML = ''; } v.getAnimations().forEach(a => a.cancel()); });
+}
+
+// ---------------------------------------------------------------- tabs and bar
+const TABS = ['films', 'over', 'files'];
+function drawTabs(jump) {
+  const t = $('#tabs'); if (!t) return; const on = $(`[data-tab=${tab}]`, t), i = $('i', t);
+  if (jump) html.classList.add('still');
+  $$('span', t).forEach(s => s.classList.toggle('on', s === on)); t.classList.toggle('on', zone === 'tabs');
+  i.style.transform = `translateX(${on.offsetLeft}px)`; i.style.width = on.offsetWidth + 'px';
+  if (jump) { void t.offsetHeight; html.classList.remove('still'); }
+}
+function show(t) {
+  const way = TABS.indexOf(t) - TABS.indexOf(tab); tab = t; html.dataset.tab = t; drawTabs();
+  TABS.forEach(x => { $('#' + x).hidden = x !== t; });
+  if (t === 'over') { drawOver(); stats(); }
+  if (t === 'files' && !FM.list) openDir('', '');
+  if (t === 'films') { measure(); place(true); }
+  if (way) anim($('#' + t), [{opacity: 0, transform: `translateX(${way * 6}rem)`}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 560});
+}
+function toTabs() { zone = 'tabs'; drawTabs(); mark(); if (tab === 'files') rowsHere(); if (tab === 'over') pick(AT); }
+function toPage() { zone = 'content'; drawTabs(); mark(); if (tab === 'files' && FM.list) rowsHere(); if (tab === 'over' && DATA) pick(AT || 'cpu'); }
+const cpuTemp = s => s.temperatures.find(x => /package|pkg|tctl|tdie/i.test(x.label)) || s.temperatures[0];
+const mine = n => n.via === 'stratum tv' && (!NAME || n.device === NAME);
+function drawState() {
+  const s = DATA; if (!s) return; const [st, w] = verdict(s.alerts, OFF), t = cpuTemp(s);
+  html.dataset.state = st;
+  morph($('#state'), st === 'ok' ? [t && `${Math.round(t.celsius)}°`, s.energy && `${Math.round(s.energy.watts)} W`].filter(Boolean).map(x => `<span>${x}</span>`).join('') : `<span class="t-w ${st}">${icon('alert')}<b>${esc(w)}</b></span>`);
+  if (mode === 'saver') drawSaver();
+}
+async function stats() {
+  clearTimeout(stats.t);
+  try { DATA = await call('api/panel'); OFF = false; } catch (e) { OFF = true; }
+  const was = HERE; HERE = !!DATA && (DATA.now || []).some(mine);
+  if (was && !HERE) { lastKey = Date.now(); loadFilms(); }   // the film is over: it shows how far you got
+  if (!HERE || mode === 'going') { try { drawState(); drawOver(); } catch (e) { console.error(e); } }
+  stats.t = setTimeout(stats, OFF ? 4000 : HERE ? 5000 : tab === 'over' && mode !== 'saver' ? 2000 : 5000);
+}
+const time = () => { const d = new Date(); return pad(d.getHours()) + pad(d.getMinutes()); };
+function tick(first) {
+  roll($$('#clock i'), time(), first === true); if (mode === 'saver') roll($$('#s-t i'), time());
+  if (FILM && mode === 'film') ends();
+  if (['home', 'film', 'more'].includes(mode) && !HERE && Date.now() - lastKey > 4 * 60000) sleepNow();
+}
+
+// -------------------------------------------------------------- screen saver
+/* The time, and how the server is doing. Once a minute it fades out and comes back somewhere else, so nothing burns into the
+   TV and the Pi has nothing to do in between. */
+let nap = 0;
+function sleepNow() {
+  if (MORE) MORE.d.done(); mode = 'saver'; const v = $('#saver');
+  v.innerHTML = `<div class="s-g"></div><div class="s-in"><div class="t-big" id="s-t"><i></i><i></i><b>:</b><i></i><i></i></div><p class="s-d" id="s-d"></p><div class="s-f" id="s-f"></div></div>`;
+  v.hidden = false; roll($$('#s-t i'), time(), true); drawSaver(); drift(true); anim(v, [{opacity: 0}, {opacity: 1}], {duration: 1400, easing: 'ease-out'});
+}
+function drawSaver() {
+  const s = DATA; $('#s-d').textContent = new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'}); if (!s) return;
+  const [st, w] = verdict(s.alerts, OFF), t = cpuTemp(s), e = s.energy, g = (s.gpus || []).filter(x => x.temp != null), top = volumes(s).filter(v => !v.missing).sort((a, b) => b.percent - a.percent)[0];
+  $('#saver').dataset.st = st;
+  morph($('#s-f'), `<p class="s-w"><i class="lamp ${st}"></i>${esc(st === 'ok' ? w : OFF ? w : things(s.alerts)[0].title)}</p><dl>${[['Processor', `${Math.round(s.cpu.percent)}%`], t && ['Temperature', `${Math.round(t.celsius)}°`], ['Memory', `${Math.round(s.memory.percent)}%`], g.length && [g.length > 1 ? 'Graphics cards' : 'Graphics card', g.map(x => Math.round(x.temp) + '°').join(' and ')], e && ['Power', `${Math.round(e.watts)} W`], e && e.today && ['Today', money(e.today.cost, e.currency)], top && [`Free on ${esc(top.names[0])}`, bytes(top.free)]].filter(Boolean).map(([k, v]) => `<div><dd>${v}</dd><dt>${k}</dt></div>`).join('')}</dl>`);
+}
+async function drift(first) {
+  clearTimeout(nap); const a = $('.s-in'), g = $('.s-g'); if (!a || mode !== 'saver') return;
+  if (!first) await Promise.all([a, g].map(e => anim(e, [{opacity: 1}, {opacity: 0}], {duration: 900, easing: 'ease-in'}, {fill: 'both'})));
+  if (mode !== 'saver') return;
+  a.style.transform = first ? 'none' : `translate(${(Math.random() * 14 - 4).toFixed(1)}rem,${(Math.random() * 12 - 6).toFixed(1)}rem)`; g.style.transform = `translate(${(Math.random() * 50 - 10).toFixed(1)}rem,${(Math.random() * 24 - 12).toFixed(1)}rem)`;
+  [a, g].forEach(e => { e.getAnimations().forEach(x => x.cancel()); if (!first) anim(e, [{opacity: 0}, {opacity: 1}], {duration: 1400, easing: 'ease-out'}); });
+  nap = setTimeout(drift, 60000);
+}
+function wakeUp() {
+  mode = FILM ? 'film' : 'home'; clearTimeout(nap); lastKey = Date.now(); const v = $('#saver');
+  anim(v, [{opacity: 1}, {opacity: 0}], {duration: 260, easing: 'ease-in'}, {fill: 'both'}).then(() => { if (mode !== 'saver') { v.hidden = true; v.innerHTML = ''; } v.getAnimations().forEach(a => a.cancel()); });
+}
+
+// --------------------------------------------------------------------- intro
+/* When the TV comes on. The case of the logo pops up, its three layers drop into it one by one, the name comes out from behind
+   it. Then the logo flies to its place in the corner while the films come forward. Any button skips to that last part. */
+let INTRO = null;
+function intro() {
+  if (INTRO) return; const el = $('#intro'), L = [...'Stratum'].map(c => `<i>${c}</i>`).join('');
+  if (mode === 'saver') { mode = FILM ? 'film' : 'home'; clearTimeout(nap); $('#saver').hidden = true; $('#saver').innerHTML = ''; }
+  lastKey = Date.now(); el.hidden = false;
+  const lay = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">${p}</svg>`;
+  el.innerHTML = `<div class="in-bg"></div><div class="in-g"></div><div class="in-b"><span class="appicon in-t">${lay('<path d="m3 16.5 9 4.5 9-4.5" opacity=".5"/>')}${lay('<path d="m3 12 9 4.5 9-4.5" opacity=".8"/>')}${lay('<path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".9"/>')}<u></u></span><span class="in-w">${L}<em><i>T</i><i>V</i></em></span></div><p class="in-v">${VER ? `Version ${esc(VER)}` : '&nbsp;'}</p>`;
+  const tile = $('.in-t', el), w = $('.in-w', el), [l3, l2, l1] = $$('.in-t svg', el), g = $('.in-g', el), run = [], a = (...x) => { const p = anim(...x); if (p.animation) run.push(p.animation); return p; };
+  html.classList.add('in-intro');
+  const mid = w.offsetWidth / 2 + parseFloat(getComputedStyle(w).marginLeft) / 2;   // the case starts in the middle, where the name will push it from
+  if (!calm.matches) {
+    a(g, [{opacity: 0, transform: 'scale(.4)'}, {opacity: .9, transform: 'scale(1)'}], {duration: 1100, easing: 'cubic-bezier(.2,.7,.2,1)'}, {delay: 120, fill: 'both'});
+    a(tile, [{opacity: 0, transform: `translateX(${mid}px) scale(.2)`, easing: 'ease-out', offset: 0}, {opacity: 1, offset: .16}, {opacity: 1, transform: `translateX(${mid}px)`}], 'bouncy', {delay: 160, duration: 800, fill: 'both'});
+    [[l3, 560], [l2, 740], [l1, 920]].forEach(([e, d]) => a(e, [{transform: 'translateY(-140%)'}, {transform: 'none'}], 'bouncy', {delay: d, duration: 700, fill: 'both'}));
+    a($('u', el), [{transform: 'translateX(-130%) skewX(-18deg)'}, {transform: 'translateX(330%) skewX(-18deg)'}], {duration: 900, easing: 'cubic-bezier(.4,0,.3,1)'}, {delay: 1240, fill: 'both'});
+    a(tile, [{transform: `translateX(${mid}px)`}, {transform: 'none'}], 'smooth', {delay: 1420, duration: 900, fill: 'forwards'});
+    $$('i', w).forEach((c, n) => a(c, [{opacity: 0, transform: 'translate(-1.6rem,.9rem) scale(.8)'}, {opacity: 1, transform: 'none'}], 'snappy', {delay: 1500 + n * 38, duration: 620, fill: 'both'}));
+    a($('.in-v', el), [{opacity: 0}, {opacity: 1}], {duration: 600, easing: 'ease-out'}, {delay: 2150, fill: 'both'});
+  }
+  INTRO = {el, tile, run, t: setTimeout(outro, calm.matches ? 1400 : 3300)};
+}
+function outro() {
+  const I = INTRO; if (!I || I.out) return; I.out = true; clearTimeout(I.t); lastKey = Date.now();
+  const {el, tile, run} = I, logo = $('#logo'), T = getComputedStyle(tile).transform, seen = getComputedStyle(tile).opacity, a = tile.getBoundingClientRect(); run.forEach(x => { try { x.commitStyles(); x.cancel(); } catch (e) {} });
+  html.classList.remove('in-intro'); logo.style.visibility = 'hidden'; tile.style.transform = 'none';
+  const z = tile.getBoundingClientRect(), b = logo.getBoundingClientRect(), k = b.width / z.width;
+  anim($('.in-bg', el), [{opacity: 1}, {opacity: 0}], {duration: 560, easing: 'ease-in-out'}, {fill: 'both'}); anim($('.in-g', el), [{opacity: getComputedStyle($('.in-g', el)).opacity}, {opacity: 0}], {duration: 420}, {fill: 'both'});
+  [$('.in-w', el), $('.in-v', el)].forEach(e => anim(e, [{opacity: getComputedStyle(e).opacity}, {opacity: 0}], {duration: 200, easing: 'linear'}, {fill: 'both'}));
+  anim(ROOT, [{opacity: 0, transform: 'scale(.93)'}, {opacity: 1, transform: 'none'}], 'smooth', {duration: 900, delay: 120});
+  if (tab === 'films' && row() && mode === 'home') row().cards.slice(row().x, row().x + 8).forEach((c, n) => anim(c, [{opacity: 0, translate: '9rem 0'}, {opacity: 1, translate: '0 0'}], 'smooth', {delay: 240 + n * 45, duration: 760}));
+  anim(tile, [{opacity: seen, transform: T === 'none' ? 'none' : T}, {opacity: 1, transform: `translate(${b.left + b.width / 2 - z.left - z.width / 2}px,${b.top + b.height / 2 - z.top - z.height / 2}px) scale(${k})`}], 'smooth', {duration: 860, fill: 'both'})
+    .then(() => { logo.style.visibility = ''; el.hidden = true; el.innerHTML = ''; INTRO = null; });
+}
+
+// ------------------------------------------------------------ keys and versions
+function onKey(k) {
+  lastKey = Date.now();
+  if (k === 'intro') return intro();
+  if (INTRO && !INTRO.out) return outro();
+  if (mode === 'saver') return wakeUp();
+  if (mode === 'going') { if (k === 'back') { mode = FILM ? 'film' : 'home'; $('#going').hidden = true; } return; }
+  if (mode === 'viewer') return lookKey(k);
+  if (mode === 'more') return MORE && moreKey(k);
+  if (mode === 'film') return pageKey(k);
+  if (zone === 'tabs') {
+    const n = TABS.indexOf(tab) + (k === 'left' ? -1 : k === 'right' ? 1 : 0);
+    if (k === 'down' || k === 'enter') return toPage();
+    if (TABS[n] && TABS[n] !== tab) show(TABS[n]); return;
+  }
+  ({films: filmKey, over: overKey, files: fileKey})[tab](k);
+}
+const KEYS = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', ' ': 'enter', Escape: 'back', Backspace: 'back', BrowserBack: 'back'};
+document.addEventListener('keydown', e => { const k = KEYS[e.key]; if (k) { e.preventDefault(); onKey(k); } });
+document.addEventListener('click', e => {   // with a mouse, for trying it out on a computer
+  const t = e.target.closest('[data-tab]'), c = e.target.closest('.t-c'), b = e.target.closest('.t-btn');
+  if (INTRO || mode === 'saver') return onKey('enter');
+  if (t) { zone = 'tabs'; show(t.dataset.tab); } else if (c) { R = ROWS.findIndex(r => r.cards.includes(c)); row().c = row().cards.indexOf(c); zone = 'content'; drawTabs(); place(); openFilm(item()); } else if (b) { FILM.b = $$('.t-btn').indexOf(b); button(); onKey('enter'); }
+});
+// The remote: the Pi hears it (HDMI-CEC) and passes it on through the server. The same answer tells which version runs.
+async function remote() {
+  let last = -1;
+  for (;;) {
     try {
-      const d = await api('api/tv/files?' + new URLSearchParams({share, path}));
-      fm.share = share; fm.path = d.path || ''; fm.loaded = true;
-      fm.entries = share ? d.entries : d.shares.map(x => ({name: x.name, dir: true, share: true, size: x.total - x.free, free: x.free}));
-      fm.focus = Math.max(0, focusName ? fm.entries.findIndex(x => x.name === focusName) : 0);
-      fmDraw();
-    } catch (e) { toast(e.message); }
-  };
-  const fmDraw = () => {
-    $('#fm-path').innerHTML = fm.share ? `shares / <b>${esc(fm.share)}</b>${fm.path ? ' / ' + esc(fm.path.split('/').join(' / ')) : ''}` : '<b>shares</b>';
-    $('#fm-list').innerHTML = `<div class="fm-inner">${fm.entries.map((x, i) => `<div class="fm-row">
-      <span class="ic">${x.share ? ICON.drive : ICON[x.dir ? 'dir' : x.kind] || ICON.file}</span><span class="nm">${esc(x.name)}</span>
-      <span class="sz">${x.share ? fmtB(x.free) + ' free' : x.dir ? '' : fmtB(x.size)}</span><span class="dt">${x.mtime ? new Date(x.mtime * 1000).toISOString().slice(0, 10) : ''}</span></div>`).join('') || '<div class="hint">Empty folder</div>'}</div>`;
-    fmMove(true);
-  };
-  // moving only shifts the highlight and scrolls; the list itself is not built again
-  const fmMove = jump => {
-    const rows = document.querySelectorAll('#fm-list .fm-row'), box = $('#fm-list'), inner = $('.fm-inner');
-    rows.forEach((r, i) => r.classList.toggle('focus', i === fm.focus && tab === 'files' && zone === 'content'));
-    const row = rows[fm.focus]; if (!row || !inner) return;
-    const y = Math.round(Math.max(0, Math.min(row.offsetTop - (box.clientHeight - row.offsetHeight) / 2, inner.scrollHeight - box.clientHeight)));
-    if (jump) inner.style.transition = 'none';
-    inner.style.transform = `translateY(${-y}px)`;
-    if (jump) { void inner.offsetHeight; inner.style.transition = ''; }
-  };
-  const viewer = {list: [], i: 0};
-  const openViewer = (list, i) => {
-    viewer.list = list; viewer.i = i; mode = 'viewer'; $('#viewer').hidden = false; drawViewer();
-  };
-  const drawViewer = () => {
-    const x = viewer.list[viewer.i];
-    $('#vw-img').src = 'api/tv/raw?' + new URLSearchParams({share: fm.share, path: (fm.path ? fm.path + '/' : '') + x.name, tv: token});
-    $('#vw-cap').textContent = `${x.name} · ${viewer.i + 1} / ${viewer.list.length} · ← → next · back to close`;
-  };
-  const fmKey = k => {
-    if (k === 'up') { if (fm.focus === 0) { zone = 'tabs'; drawTabs(); } else fm.focus--; }
-    else if (k === 'down') fm.focus = Math.min(fm.entries.length - 1, fm.focus + 1);
-    else if (k === 'back' || k === 'left') {
-      if (!fm.share) { zone = 'tabs'; drawTabs(); }
-      else if (!fm.path) return fmLoad('', '', fm.share);
-      else { const parts = fm.path.split('/'); const name = parts.pop(); return fmLoad(fm.share, parts.join('/'), name); }
-    } else if (k === 'enter' || k === 'right') {
-      const x = fm.entries[fm.focus]; if (!x) return;
-      if (x.share) return fmLoad(x.name, '');
-      const rel = (fm.path ? fm.path + '/' : '') + x.name;
-      if (x.dir) return fmLoad(fm.share, rel);
-      if (k === 'right') return;
-      if (x.kind === 'video' || x.kind === 'audio') return play({share: fm.share, path: rel, title: x.name}, 0);
-      if (x.kind === 'image') { const pics = fm.entries.filter(e => e.kind === 'image'); return openViewer(pics, pics.indexOf(x)); }
-      return toast("This kind of file can't be opened on the TV");
-    }
-    fmMove();
-  };
+      const d = await call('api/tv/keys?after=' + last + '&v=' + encodeURIComponent(VER));
+      if (VER && d.server && d.server !== VER && ['home', 'saver'].includes(mode)) return location.reload();   // the server was updated: this page too
+      if (d.server && (d.server !== VER || d.pi !== PI)) { VER = VER || d.server; PI = d.pi; $('#ver').textContent = `${VER}${PI ? `, Pi ${PI}` : ''}`; const v = $('.in-v'); if (v) v.textContent = `Version ${VER}`; }
+      if (last >= 0) d.keys.forEach(x => onKey(x.key));
+      last = d.last;
+    } catch (e) { if (e.status === 401) return unknown(); await sleep(3000); }
+  }
+}
+function unknown() {
+  mode = 'setup'; clearTimeout(stats.t); $('#intro').hidden = true; INTRO = null; html.classList.remove('in-intro');
+  ROOT.innerHTML = `<div class="t-set"><span class="appicon">${MARK}</span><h1>Set up this TV</h1><ol><li>Open Stratum on your computer</li><li>Go to Settings, then TVs and tablets, and press Add a TV</li><li>Run the line you get there on the Raspberry Pi</li></ol></div>`;
+}
 
-  // ---------------------------------------------------------------- keys (keyboard + TV remote)
-  // ---------------------------------------------------------------- intro (at start, and when the TV is switched on)
-  let introTimer = null;
-  const endIntro = () => {
-    const el = $('#intro'); if (el.hidden || el.classList.contains('out')) return;
-    clearTimeout(introTimer); el.classList.add('out');
-    setTimeout(() => { el.hidden = true; el.classList.remove('out'); }, 500);
-  };
-  const intro = replay => {
-    const el = $('#intro');
-    if (replay) { if (mode === 'saver') stopSaver(); el.hidden = true; void el.offsetWidth; el.hidden = false; }
-    clearTimeout(introTimer); introTimer = setTimeout(endIntro, 3600);
-  };
-
-  const onKey = k => {
-    lastKey = Date.now();
-    if (k === 'intro') return intro(true);
-    if (!$('#intro').hidden) { endIntro(); return; }  // any button skips it
-    if (mode === 'saver') { stopSaver(); return; }
-    if (mode === 'viewer') {
-      if (k === 'left') viewer.i = (viewer.i - 1 + viewer.list.length) % viewer.list.length;
-      else if (k === 'right' || k === 'enter') viewer.i = (viewer.i + 1) % viewer.list.length;
-      else if (k === 'back' || k === 'up' || k === 'down') { mode = 'home'; $('#viewer').hidden = true; return; }
-      return drawViewer();
-    }
-    if (mode === 'detail') {
-      const btns = [...document.querySelectorAll('#detail .btn')];
-      if (k === 'left') dfocus = Math.max(0, dfocus - 1);
-      else if (k === 'right') dfocus = Math.min(btns.length - 1, dfocus + 1);
-      else if (k === 'back') return closeDetail();
-      else if (k === 'enter') {
-        const a = btns[dfocus] && btns[dfocus].dataset.a;
-        if (a === 'back') return closeDetail();
-        return play(detailItem, a === 'resume' ? detailItem.pos : 0);
-      }
-      return drawDetail();
-    }
-    if (zone === 'tabs') {
-      const i = TABS.indexOf(tab);
-      if (k === 'left') showTab(TABS[Math.max(0, i - 1)]);
-      else if (k === 'right') showTab(TABS[Math.min(TABS.length - 1, i + 1)]);
-      else if (k === 'down' || k === 'enter') { zone = 'content'; drawTabs(); if (tab === 'films') focus(); if (tab === 'files') fmDraw(); }
-      return;
-    }
-    if (tab === 'overview') { if (k === 'up' || k === 'back') { zone = 'tabs'; drawTabs(); } return; }
-    if (tab === 'files') return fmKey(k);
-    if (!rows.length) { if (k === 'up') { zone = 'tabs'; drawTabs(); } return; }
-    if (k === 'up') { if (fr === 0) { zone = 'tabs'; drawTabs(); document.querySelectorAll('.card.focus').forEach(c => c.classList.remove('focus')); return; } fr--; }
-    else if (k === 'down') fr = Math.min(rows.length - 1, fr + 1);
-    else if (k === 'left') fc[fr] = Math.max(0, fc[fr] - 1);
-    else if (k === 'right') fc[fr] = Math.min(rows[fr].items.length - 1, fc[fr] + 1);
-    else if (k === 'enter') return cur() && openDetail(cur());
-    else if (k === 'back') { zone = 'tabs'; drawTabs(); return; }
-    focus();
-  };
-  const KEYMAP = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', ' ': 'enter',
-                  Escape: 'back', Backspace: 'back', BrowserBack: 'back'};
-  document.addEventListener('keydown', e => { const k = KEYMAP[e.key]; if (k) { e.preventDefault(); onKey(k); } });
-  // versions, and a reload once the server has been updated (never in the middle of something)
-  let loadedVer = '';
-  const showVersions = d => {
-    if (!d.server) return;
-    loadedVer = loadedVer || d.server;
-    if (d.server !== loadedVer && mode !== 'detail' && mode !== 'viewer') return location.reload();
-    $('#ver').textContent = `server ${d.server}` + (d.pi ? ` · Pi ${d.pi}` : '');
-    $('#in-ver').textContent = `server ${d.server}` + (d.pi ? ` · Pi ${d.pi}` : '');
-  };
-  // the TV's remote: the Pi's agent hears it (HDMI-CEC) and passes it on through the server
-  (async () => {
-    let last = -1;
-    for (;;) {
-      try {
-        const d = await api('api/tv/keys?after=' + last + '&v=' + encodeURIComponent(loadedVer));
-        showVersions(d);
-        if (last >= 0) d.keys.forEach(x => onKey(x.key));
-        last = d.last;
-      } catch (e) { await new Promise(r => setTimeout(r, 3000)); }
-    }
-  })();
-
-  // ---------------------------------------------------------------- top bar and screensaver
-  let stats = null;
-  const fmtStats = (s, big) => {
-    if (!s) return '';
-    const parts = [];
-    parts.push(`<span>CPU <b>${Math.round(s.cpu.percent)}%</b></span>`);
-    const t = (s.temperatures || []).find(x => /package|tctl|tdie/i.test(x.label));
-    if (t) parts.push(`<span><b>${t.celsius.toFixed(0)}°C</b></span>`);
-    const g = (s.gpus || [])[0];
-    if (g && g.temp != null) parts.push(`<span>GPU <b>${g.temp.toFixed(0)}°C</b></span>`);
-    if (s.energy) parts.push(`<span><b>${Math.round(s.energy.watts)} W</b> · <b>${(s.energy.today.cost || 0).toFixed(2)}</b> kr today</span>`);
-    const al = s.alerts || [];
-    if (al.length) parts.push(`<span class="alert ${al.some(a => a.severity === 'crit') ? 'crit' : ''}">⚠ ${esc(al[0].title)}${al.length > 1 ? ' +' + (al.length - 1) : ''}</span>`);
-    else if (!big) parts.push('<span>all systems normal</span>');
-    const now = (s.now || []).filter(n => !/Stratum TV/.test(n.device || ''))[0];
-    if (now) parts.push(`<span>▶ <b>${esc(now.name.replace(/\.[^.]+$/, ''))}</b> on ${esc((now.device || '').split(' · ')[0] || 'another device')}</span>`);
-    return parts.join('');
-  };
-  const loadStats = async () => {
-    try { stats = await api('api/panel'); $('#stats').innerHTML = fmtStats(stats); if (mode === 'saver') drawSaver(); drawOverview(); } catch (e) {}
-    setTimeout(loadStats, 5000);
-  };
-  const tick = () => {
-    const d = new Date();
-    const hm = d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false}), ds = d.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
-    $('#clock').textContent = hm; $('#date').textContent = ds; $('#sv-clock').textContent = hm; $('#sv-date').textContent = ds;
-    if (mode !== 'saver' && Date.now() - lastKey > 4 * 60000) startSaver();
-  };
-  // the screensaver's stats: one tile per thing, refreshed every 5 seconds
-  const drawSaver = () => {
-    const s = stats; if (!s) return;
-    const tile = (h, big, unit, line, pct, color) => `<div class="sv-t"><h4>${h}</h4><b>${big}<small>${unit}</small></b><p>${line || '&nbsp;'}</p>${pct == null ? '' : `<div class="m"><i style="width:${Math.min(pct, 100)}%;background:${color || col(pct)}"></i></div>`}</div>`;
-    const split = v => { const [n, u] = fmtB(v).split(' '); return [n, ' ' + u]; };
-    const pkg = (s.temperatures || []).find(x => /package|tctl|tdie/i.test(x.label)), mem = s.memory || {}, e = s.energy;
-    const net = (s.network || []).reduce((a, n) => ({rx: a.rx + n.rx_rate, tx: a.tx + n.tx_rate}), {rx: 0, tx: 0}), rx = split(net.rx);
-    const t = [tile('Processor', Math.round(s.cpu.percent), '%', pkg ? pkg.celsius.toFixed(0) + ' °C' : 'load ' + (s.cpu.load || [0])[0].toFixed(2), s.cpu.percent),
-      tile('Memory', Math.round(mem.percent || 0), '%', fmtB(mem.used) + ' of ' + fmtB(mem.total), mem.percent || 0),
-      tile('Network', '↓ ' + rx[0], rx[1] + '/s', '↑ ' + rate(net.tx))];
-    const g = (s.gpus || []).filter(x => x.temp != null);
-    if (g.length) t.push(tile(g.length > 1 ? 'Graphics cards' : 'Graphics card', g.map(x => x.temp.toFixed(0)).join(' · '), '°C', g.map(x => (x.power_estimated ? '≈' : '') + Math.round(x.power || 0) + ' W').join(' · ')));
-    if (e) t.push(tile('Power', Math.round(e.watts), 'W', (e.today.cost || 0).toFixed(2) + ' kr today'));
-    const full = (s.shares || []).filter(x => !x.missing && x.total).sort((a, b) => b.percent - a.percent)[0];
-    if (full) { const f = split(full.free); t.push(tile('Fullest disk', f[0], f[1] + ' free', esc(full.name), full.percent)); }
-    const dh = s.disk_health || [], bad = dh.filter(d => d.status !== 'ok');
-    if (dh.length) t.push(tile('Disk health', dh.length - bad.length, ' of ' + dh.length + ' ok', bad.length ? esc(bad[0].model) : 'all healthy', (dh.length - bad.length) / dh.length * 100, bad.length ? 'var(--warn)' : 'var(--ok)'));
-    $('#sv-stats').innerHTML = t.join('');
-    const al = s.alerts || [], n = $('#sv-note');
-    n.textContent = al.length ? '⚠ ' + al[0].title + (al.length > 1 ? ` (+${al.length - 1} more)` : '') : '';
-    n.className = al.some(a => a.severity === 'crit') ? 'crit' : '';
-  };
-  let svTimer = null;
-  const svMove = () => {  // drifts a little, so nothing burns into the TV
-    $('#sv-in').style.transform = `translate(${(Math.random() * 3 - 1.5).toFixed(2)}vw, ${(-Math.random() * 14).toFixed(2)}vw)`;
-    svTimer = setTimeout(svMove, 30000);
-  };
-  const startSaver = () => { mode = 'saver'; $('#saver').hidden = false; drawSaver(); svMove(); };
-  const stopSaver = () => { mode = 'home'; $('#saver').hidden = true; clearTimeout(svTimer); lastKey = Date.now(); };
-
-  const loadLibrary = async () => {
-    try {
-      const d = await api('api/tv/library');
-      const keep = cur() && (cur().share + '/' + cur().path);
-      rows = build(d.items);
-      if (keep) { rows.forEach((r, ri) => { const ci = r.items.findIndex(i => i.share + '/' + i.path === keep); if (ci >= 0 && ri === fr) fc[ri] = ci; }); }
-      renderRows();
-    } catch (e) { $('#rows').innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
-  };
-  drawTabs(); intro();
-  tick(); setInterval(tick, 1000);
-  loadStats(); loadLibrary();
-  setInterval(() => { if (mode === 'home' && Date.now() - lastKey > 30000) loadLibrary(); }, 60000);  // new films, progress
-})();
+$('#logo').innerHTML = MARK; html.dataset.tab = tab; tick(true); drawTabs(true);
+if (window.StratumThemes) StratumThemes.onChange(() => { PG.clear(); requestAnimationFrame(() => { drawTabs(true); measure(); place(true); drawOver(); }); });
+if (document.fonts) document.fonts.ready.then(() => { drawTabs(true); if (ROWS.length) { measure(); place(true); } });
+addEventListener('resize', () => { PG.clear(); drawTabs(true); if (ROWS.length) { measure(); place(true); } });
+if (!token) unknown();
+else {
+  intro(); setInterval(tick, 1000); remote(); stats(); loadFilms();
+  setInterval(() => { if (mode === 'home' && !HERE && Date.now() - lastKey > 30000) loadFilms(); }, 60000);   // new films, and how far you got
+}

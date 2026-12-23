@@ -1,227 +1,202 @@
-// Apps, Security and Disk cleaner pages. Uses the helpers from app.js when a page is opened.
 'use strict';
+/* Apps, Security and the Cleaner. */
 
-const boxNote = (cls, ic, k, t, m = '') => `<div class="alert-box ${cls}" style="margin-bottom:14px"><div class="al-icon">${icon(ic)}</div>
-  <div class="al-body"><div class="al-k">${k}</div><div class="al-t">${t}</div>${m ? `<div class="al-m">${m}</div>` : ''}</div></div>`;
-const agoText = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? 'just now' : uptime(s) + ' ago'; };
+// ------------------------------------------------------------------- apps
+const APP_PIC = {jellyfin: 'play', navidrome: 'audio', audiobookshelf: 'book', photoprism: 'image', nextcloud: 'cloud', syncthing: 'refresh', stirling: 'file', ittools: 'tools', mealie: 'pot', freshrss: 'rss', homeassistant: 'home', adguard: 'shield', uptimekuma: 'pulse', minecraft: 'cube'};
+const appPic = a => `<span class="ap-i" style="--c:${esc(a.color || '#6a6a72')}">${icon(APP_PIC[a.id] || 'apps')}</span>`;
+const APP_SAY = {  // while it happens, when it's done, when it went wrong
+  install: ['Installing…', 'is ready', 'couldn’t be installed'], update: ['Updating…', 'is up to date', 'couldn’t be updated'], remove: ['Removing…', 'is removed', 'couldn’t be removed'],
+  start: ['Starting…', 'is running', 'didn’t start'], stop: ['Stopping…', 'is stopped', 'didn’t stop'], restart: ['Restarting…', 'has restarted', 'didn’t restart']};
 
-// -------------------------------------------------------------------- apps
-async function viewApps() {
-  if (!ME.user.admin) return viewDashboard();
-  view().innerHTML = pageHead('control / apps', 'Apps', 'Add things to your server with one click. Each app runs in its own box, apart from Stratum and your system.') +
-    '<div id="ap-job"></div><div id="ap-list"><div class="empty">loading…</div></div>';
-  let data = null, timer = null, wasBusy = false, alive = true, shown = '';
-  const verb = {install: 'Installing', update: 'Updating', remove: 'Removing', start: 'Starting', stop: 'Stopping', restart: 'Restarting'};
-  const url = a => `http://${location.hostname}:${a.port}`;
-  const jobOf = id => data.waiting.find(w => w.app === id) || (data.job && data.job.state === 'running' && data.job.app === id ? data.job : null);
+function viewApps(_, page) {
+  if (!ME.user.admin) return viewDashboard(_, page);
+  let D = null, was = '', hid = 0, n = 0; const seen = new Set();
+  page.title('Apps');
+  page.draw(head('Apps', 'Add things to your server with one click. Each app runs in its own box, apart from Stratum and your system.') + `<div id="ap-n"></div><div id="ap"><div class="grid">${'<div class="bone c c4"></div>'.repeat(6)}</div></div>`);
+  const by = id => D.apps.find(a => a.id === id) || {id, name: id}, at = a => `${location.hostname}:${a.port}`, url = a => 'http://' + at(a);
+  const jobOf = id => D.waiting.find(w => w.app === id) || (D.job && D.job.state === 'running' && D.job.app === id ? D.job : null);
+  const mem = m => String(m || '').split('/')[0].trim().replace(/(\d+(?:\.\d+)?)\s*([KMG])i?B/i, (_m, v, u) => `${u === 'G' ? (+v).toFixed(1) : Math.round(v)} ${u}B`);
+  const opener = (a, cls = 'primary') => `<a class="btn ${cls}" href="${esc(url(a))}" target="_blank" rel="noopener">Open</a>`;
+  const copyable = t => `<div class="code-l"><code>${esc(t)}</code><button type="button" class="sm" data-copy="${esc(t)}">Copy</button></div>`;
 
-  const card = a => {
-    const job = jobOf(a.id), have = !!a.state, on = a.state === 'running';
-    const pill = job ? `<span class="pill info">${verb[job.op] || 'Working'}…</span>` : !have ? '' :
-      on ? (a.answers ? '<span class="pill good">Running</span>' : '<span class="pill warn">Starting up</span>') :
-      a.state === 'restarting' ? '<span class="pill bad">Keeps crashing</span>' : '<span class="pill">Stopped</span>';
-    const address = `${location.hostname}:${a.port}`, dis = job ? 'disabled' : '';
-    return `<section class="panel app-card" data-id="${a.id}"><div class="pb">
-      <div class="app-top"><span class="app-ic" style="--c:${a.color}">${esc(a.name[0])}</span><div><b>${esc(a.name)}</b><div class="sub">${esc(a.group)} · ${esc(a.size)}</div></div>${pill}</div>
-      <p>${esc(a.about)}</p>
-      ${have ? `<div class="sub app-facts">${a.web ? '' : `address: <b>${esc(address)}</b><br>`}${a.memory ? `memory ${esc(a.memory)} · CPU ${esc(a.cpu)}` : esc(a.status || '')}</div>
-        ${a.password ? `<div class="sub app-facts">first sign-in: <b>${esc(a.login)}</b> / <b>${esc(a.password)}</b></div>` : ''}
-        ${a.note ? `<div class="app-tip">${esc(a.note)}</div>` : ''}` : ''}
-      <div class="toolbar">${!have ? `<button class="primary" data-op="install" ${dis}>${icon('download')} Install</button>` :
-        `${on && a.web ? `<a class="btn-link" href="${esc(url(a))}" target="_blank" rel="noopener"><button class="primary">Open</button></a>` : ''}
-         ${on ? `<button data-op="stop" ${dis}>Stop</button>` : `<button data-op="start" ${dis}>Start</button>`}
-         <button data-op="update" ${dis}>${icon('refresh')} Update</button><button class="danger" data-op="remove" title="Remove" aria-label="Remove ${esc(a.name)}" ${dis}>${icon('trash')}</button>`}</div>
-    </div></section>`;
+  const mine = a => {
+    const j = jobOf(a.id), on = a.state === 'running', log = j && j.log && j.log[j.log.length - 1];
+    const [led, say] = j ? ['', APP_SAY[j.op][0]] : on ? (a.answers ? ['', 'Running'] : ['warn', 'Starting up']) : a.state === 'restarting' ? ['bad', 'It keeps crashing'] : ['off', 'Stopped'];
+    return `<section class="card c4 ap-m" data-key="${a.id}"><div class="ap-h">${appPic(a)}<div class="grow"><h2 class="cut">${esc(a.name)}</h2><p class="cap ap-s">${j ? SPIN : `<i class="led ${led}"></i>`}${say}</p></div>${j ? '' : `<button type="button" class="ib clear" data-more aria-label="More for ${esc(a.name)}">${icon('more')}</button>`}</div>
+      <p class="cap ap-f">${j ? esc(log || 'Waiting for the server…') : on && a.memory ? `${esc(mem(a.memory))} of memory, ${esc(a.cpu)} processor` : esc(a.about)}</p>
+      ${j ? '<div class="ap-w"><i></i></div>' : `<div class="acts">${on ? (a.web ? opener(a) : '') : '<button type="button" class="primary" data-op="start">Start</button>'}<button type="button" data-about>${a.password ? 'First sign-in' : on && !a.web ? 'Address' : 'About'}</button></div>`}</section>`;
   };
+  const other = a => `<div class="ap-r" data-key="${a.id}"><button type="button" class="clear ap-b" data-about>${appPic(a)}<span class="t"><b>${esc(a.name)}</b><small>${esc(a.about)}</small></span></button><button type="button" class="sm" data-op="install" aria-label="Install ${esc(a.name)}">Install</button></div>`;
+
   const draw = () => {
-    const j = data.job, busy = data.waiting.length || (j && j.state === 'running');
-    const name = id => (data.apps.find(a => a.id === id) || {name: id}).name;
-    const stuck = data.waiting.find(w => Date.now() / 1000 - +w.id > 90) && !(j && j.state === 'running');
-    $('#ap-job').innerHTML = stuck ? boxNote('warn', 'alert', 'nothing happens', 'The helper on the server isn\'t answering', 'Run <code>sudo stratum update</code> on the server, then come back here.') :
-      j && (j.state === 'running' || Date.now() / 1000 - j.time < 300) ? boxNote(j.state === 'failed' ? 'crit' : j.state === 'running' ? 'info' : 'ok',
-        j.state === 'failed' ? 'alert' : j.state === 'running' ? 'refresh' : 'apps', {running: 'working', done: 'finished', failed: 'failed'}[j.state],
-        `${verb[j.op] || ''} ${esc(name(j.app))}${j.state === 'running' ? '…' : ''}`,
-        j.log.map(esc).join('<br>') + (j.state === 'running' ? '<br><span class="sub">Big apps can take several minutes. You can leave this page.</span>' : '')) : '';
-    const mine = data.apps.filter(a => a.state || jobOf(a.id)), rest = data.apps.filter(a => !mine.includes(a));
-    const groups = [...new Set(rest.map(a => a.group))];
-    const html = (mine.length ? `<h2 class="sec">Installed</h2><div class="app-grid">${mine.map(card).join('')}</div>` : '') +
-      groups.map(g => `<h2 class="sec">${esc(g)}</h2><div class="app-grid">${rest.filter(a => a.group === g).map(card).join('')}</div>`).join('') +
-      `<div class="sub" style="margin-top:18px">Apps can be opened by everyone on your network, so set a password in each of them. ${data.docker ? 'Docker ' + esc(data.docker) + '.' : 'Docker is installed together with your first app.'}</div>`;
-    if (html !== shown) { $('#ap-list').innerHTML = html; shown = html; }
-    if (wasBusy && !busy && j) toast(j.state === 'done' ? `${name(j.app)}: done` : `${name(j.app)}: failed`, j.state !== 'done');
-    wasBusy = busy;
-    clearTimeout(timer);
-    if (alive) timer = setTimeout(load, busy ? 2000 : 15000);
+    if (!page.open) return; const j = D.job, now = D.now || Date.now() / 1000, x = `<button type="button" class="ib clear x" data-hide aria-label="Close">${icon('x')}</button>`, a = j && by(j.app);
+    const busy = !!D.waiting.length || !!(j && j.state === 'running'), recent = j && j.state !== 'running' && !D.waiting.length && now - j.time < 300 && hid !== j.time, stuck = D.waiting.some(w => +w.id && now - w.id > 90) && !(j && j.state === 'running');
+    morph(page.$('#ap-n'), stuck ? note('warn', 'alert', 'The server isn’t starting the work', 'Run <code>sudo stratum update</code> on the server, then come back here.')
+      : recent && j.state === 'failed' ? note('crit', 'alert', `${esc(a.name)} ${APP_SAY[j.op][2]}`, esc(j.log[j.log.length - 1] || 'The server gave no reason.'), x) + (j.log.length > 1 ? `<details class="log"><summary>${icon('right')}What the server did</summary><pre>${esc(j.log.join('\n'))}</pre></details>` : '')
+      : recent && j.op === 'install' && a.state ? hero('ok', 'check', `${esc(a.name)} is ready`, esc(a.note || (a.web ? 'Open it to set it up.' : `Its address is ${at(a)}.`)), (a.password ? '<button type="button" data-first>First sign-in</button>' : '') + (a.web ? opener(a) : '') + x) : '');
+    const have = D.apps.filter(v => v.state || jobOf(v.id)), rest = D.apps.filter(v => !have.includes(v)), groups = [...new Set(rest.map(v => v.group))];
+    morph(page.$('#ap'), (have.length ? `<section data-key="mine"><div class="sec"><h2>On your server</h2></div><div class="grid">${have.map(mine).join('')}</div></section>` : '')
+      + groups.map(g => `<section data-key="g-${esc(g)}"><div class="sec"><h2>${esc(g)}</h2></div><div class="card ap-g">${rest.filter(v => v.group === g).map(other).join('')}</div></section>`).join('')
+      + `<p class="g-c" data-key="foot">Everyone on your network can open these apps, so set a password in each of them. ${D.docker ? `They run in Docker ${esc(D.docker)}.` : 'Docker, which runs them, is installed together with your first app.'}</p>`);
+    page.$$('.ap-m').forEach(c => { if (!seen.has(c.dataset.key)) { if (was) anim(c, [{opacity: 0, transform: 'scale(.92)'}, {opacity: 1, transform: 'none'}], 'bouncy'); seen.add(c.dataset.key); } });
+    [...seen].forEach(k => { if (!have.some(v => v.id === k)) seen.delete(k); });
+    if (was === 'busy' && !busy && j) toast(`${a.name} ${APP_SAY[j.op][j.state === 'done' ? 1 : 2]}`, j.state !== 'done');
+    was = busy ? 'busy' : 'idle';
   };
-  const load = async () => { try { data = await api('api/admin/apps'); if (alive) draw(); } catch (e) { fail(e); } };
-  const send = async body => { try { await api('api/admin/apps', {method: 'POST', body}); wasBusy = true; await load(); return true; } catch (e) { fail(e); return false; } };
-  $('#ap-list').onclick = e => {
-    const b = e.target.closest('[data-op]'); if (!b) return;
-    const id = b.closest('[data-id]').dataset.id, a = data.apps.find(x => x.id === id), op = b.dataset.op;
-    if (op === 'install') {
-      const m = modal(`<h3>Install ${esc(a.name)}?</h3><form class="form" style="max-width:none"><div class="sub">Downloads about ${esc(a.size)} to the system disk.
-        ${a.media ? ' It can read your media shares, but never change them.' : ''}${data.docker ? '' : ' Docker is installed first, because this is your first app.'}</div>
-        ${a.agree ? `<label class="check"><input type="checkbox" name="agree" required> ${esc(a.agree)}</label>` : ''}
-        <div class="toolbar" style="margin:0"><button class="primary" type="submit">Install</button><button type="button" data-close>Cancel</button></div></form>`);
-      m.querySelector('form').onsubmit = async ev => { ev.preventDefault(); if (await send({op, app: id, agree: !!a.agree})) m.remove(); };
-    } else if (op === 'remove') {
-      const m = modal(`<h3>Remove ${esc(a.name)}?</h3><form class="form" style="max-width:none"><div class="sub">Your own films, music and files are never touched.</div>
-        <label class="check"><input type="checkbox" name="data"> also delete everything saved inside ${esc(a.name)} (settings, accounts${id === 'minecraft' ? ', the world' : id === 'nextcloud' ? ', all files in Nextcloud' : ''})</label>
-        <div class="toolbar" style="margin:0"><button class="danger" type="submit">Remove</button><button type="button" data-close>Cancel</button></div></form>`);
-      m.querySelector('form').onsubmit = async ev => { ev.preventDefault(); if (await send({op, app: id, data: new FormData(ev.target).get('data') === 'on'})) m.remove(); };
-    } else send({op, app: id});
+  const load = async () => { D = await api('api/admin/apps'); draw(); };
+  const send = async body => { await post('api/admin/apps', body); D.waiting = [...D.waiting, {op: body.op, app: body.app}]; was = 'busy'; draw(); };
+  const about = (a, first) => {
+    const j = jobOf(a.id), have = !!a.state, on = a.state === 'running';
+    const d = modal(`<div class="ap-d">${appPic(a)}<h2>${esc(a.name)}</h2><p class="cap">${have ? esc(a.group) : `${esc(a.group)}, about ${esc(a.size.replace(' + ', ' plus '))}`}</p></div>${first ? '' : `<p>${esc(a.about)}</p>`}
+      ${have && a.note ? `<p class="ap-t">${icon('info')}<span>${esc(a.note)}</span></p>` : ''}${a.password ? `<h3>First sign-in</h3><p>Change it after you have signed in.</p>${copyable(a.login)}${copyable(a.password)}` : ''}${have ? `<h3>Address</h3>${copyable(a.web ? url(a) : at(a))}` : ''}${a.media ? '<p class="foot">It can read your films, music and photos, but never change them.</p>' : ''}
+      <div class="dlg-acts">${!have ? '<button type="button" data-close>Close</button><button type="button" class="primary" data-get>Install</button>' : on && a.web ? `<button type="button" data-close>Close</button>${opener(a)}` : '<button type="button" class="primary" data-close>Done</button>'}</div>`);
+    const g = $('[data-get]', d); if (g) { g.disabled = !!j; g.onclick = () => { d.done(); install(a); }; }
   };
-  cleanup = () => { alive = false; clearTimeout(timer); };
-  await load();
-  api('api/admin/apps', {method: 'POST', body: {op: 'status'}}).then(() => setTimeout(() => alive && load(), 4000)).catch(() => {});
+  const install = a => ask({title: `Install ${a.name}?`, ok: 'Install', text: `It downloads about ${a.size.replace(' + ', ', plus the ')} to the system disk.${a.media ? ' It can read your films, music and photos, but never change them.' : ''}${D.docker ? '' : ' Docker, which runs the apps, is installed first.'}`,
+    html: `<div class="ap-d lead-i">${appPic(a)}</div>${a.agree ? `<label class="ck"><input type="checkbox" name="agree" required> <span>${esc(a.agree)}</span></label>` : ''}`, run: () => send({op: 'install', app: a.id, agree: !!a.agree})});
+  const remove = a => ask({title: `Remove ${a.name}?`, text: 'Your own films, music and files are never touched.', ok: 'Remove', danger: true,
+    fields: [{name: 'data', type: 'switch', label: 'Also delete what is saved in it', note: `Settings and accounts${a.id === 'minecraft' ? ', and the world' : a.id === 'nextcloud' ? ', and all files in Nextcloud' : ''}. Leave it off if you may want ${esc(a.name)} back.`}], run: v => send({op: 'remove', app: a.id, data: !!v.data})});
+  page.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-hide]')) { hid = D.job.time; return draw(); } if (e.target.closest('[data-first]')) return about(by(D.job.app), true);
+    const box = e.target.closest('[data-key]'), a = box && D && D.apps.find(v => v.id === box.dataset.key); if (!a) return;
+    const go = op => send({op, app: a.id}).catch(fail), more = e.target.closest('[data-more]'), b = e.target.closest('[data-op]');
+    if (more) return menu(more, [a.state === 'running' ? {label: 'Stop', ic: 'pause', run: () => go('stop')} : {label: 'Start', ic: 'play', run: () => go('start')}, a.state === 'running' && {label: 'Restart', ic: 'repeat', run: () => go('restart')}, {label: 'Update', ic: 'refresh', run: () => go('update')}, {label: `About ${a.name}`, ic: 'info', run: () => about(a)}, null, {label: 'Remove…', ic: 'trash', danger: true, run: () => remove(a)}].filter(v => v !== false), a.name);
+    if (b) return b.dataset.op === 'install' ? install(a) : go(b.dataset.op); if (e.target.closest('[data-about]')) about(a);
+  });
+  // The numbers in the list are a few minutes old: ask the server to look again.
+  post('api/admin/apps', {op: 'status'}).then(() => sleep(4000)).then(() => page.open && load()).catch(() => {});
+  return page.every(2000, () => (was === 'busy' || n++ % 7 === 0 ? load() : null));
 }
 
-// ---------------------------------------------------------------- security
-async function viewSecurity() {
-  if (!ME.user.admin) return viewDashboard();
-  view().innerHTML = pageHead('control / security', 'Security', 'Who is signed in, who tried to get in, and which doors on the server are open.',
-    `<button id="se-check">${icon('refresh')} Check again</button>`) + '<div id="se"><div class="empty">loading…</div></div>';
-  let d = null, timer = null, alive = true;
-  const label = {login: ['Signed in', 'good'], failed: ['Wrong password', 'warn'], 'failed-old': ['Wrong password', 'warn'], blocked: ['Blocked', 'bad'], unblocked: ['Unblocked', '']};
-  const table = (head, rows) => `<div style="overflow-x:auto"><table class="tbl"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
-  const blockBtn = ip => ip === d.my_ip || /^(127\.|::1$)/.test(ip) || d.blocks.some(b => b.ip === ip) ? '' : `<button data-block="${esc(ip)}">Block</button>`;
+// --------------------------------------------------------------- security
+const codeOnly = t => esc(t).replace(/&lt;(\/?)code&gt;/g, '<$1code>');  // the server marks commands with <code>
+const listed = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
+
+function viewSecurity(_, page) {
+  if (!ME.user.admin) return viewDashboard(_, page);
+  let D = null, looking = false, all = false;
+  page.title('Security');
+  page.draw(head('Security', 'Who is signed in, who tried to get in, and what others on your network can reach.', '<button type="button" id="se-c"></button>', 'one') + '<div id="se-n"><div class="bone" style="height:92px"></div></div><div class="se" id="se"><div class="bone c"></div><div class="bone c"></div></div>');
+  const btn = () => { const b = page.$('#se-c'); b.disabled = looking; b.innerHTML = looking ? `${SPIN}<span>Checking…</span>` : `${icon('refresh')}<span>${D && !D.checked ? 'Check now' : 'Check again'}</span>`; };
+  const dev = s => { const k = /iphone|phone|android(?!.*tablet)/i.test(s) ? 'phone' : /ipad|tablet/i.test(s) ? 'tablet' : /tv/i.test(s) ? 'tv' : /pc|mac|windows|linux|computer/i.test(s) ? 'computer' : 'globe'; return `<span class="sq">${icon(k)}</span>`; };
+  const own = ip => ip === D.my_ip || /^(127\.|::1$)/.test(ip), stop = ip => (own(ip) || D.blocks.some(b => b.ip === ip) ? '' : `<button type="button" class="sm" data-block="${esc(ip)}">Block…</button>`);
+  const sq = (ic, cls = '') => `<span class="sq ${cls}">${icon(ic)}</span>`;
+  const box = (key, title, body, cap = '', right = '') => `<section class="se-s se-${key}" data-key="${key}"><div class="g-h2"><h2>${title}</h2>${right}</div><div class="card g">${body}</div>${cap ? `<p class="g-c">${cap}</p>` : ''}</section>`;
+  const none = t => `<div class="li"><div class="t"><small>${t}</small></div></div>`;
+  const EV = {login: e => [sq('check', 'ok'), `${esc(e.user)} signed in`], failed: e => [sq('lock', 'warn'), `${e.n > 1 ? `${e.n} wrong passwords` : 'Wrong password'} for ${esc(e.user)}`], 'failed-old': e => [sq('lock', 'warn'), `${esc(e.user)} typed the wrong current password`],
+    blocked: e => [sq('shield', 'bad'), `${esc(e.ip)} was blocked`], unblocked: e => [sq('shield'), `${esc(e.ip)} was unblocked`]};
   const draw = () => {
-    const warn = d.checks.filter(c => c.state === 'warn').length;
-    const lanPorts = (d.ports || []).filter(p => !p.local), inner = (d.ports || []).length - lanPorts.length;
-    const others = d.sessions.filter(s => !s.me).length, ssh = d.ssh || {failed: [], accepted: []};
-    $('#se').innerHTML = (warn ? boxNote('warn', 'shield', 'worth a look', `${warn} thing${warn > 1 ? 's' : ''} to check`) : boxNote('ok', 'shield', 'all good', 'Nothing needs your attention')) +
-     `<div class="se-grid">` +
-     panel('Checks', d.checks.map(c => `<div class="se-check ${c.state}"><i></i><div><b>${esc(c.title)}</b><div class="sub">${c.text}</div></div></div>`).join(''), {right: d.checked ? 'checked ' + agoText(d.checked) : ''}) +
-     panel('Blocked addresses', (d.blocks.length ? d.blocks.map(b => `<div class="se-row"><div><b class="mono">${esc(b.ip)}</b><div class="sub">${esc(b.reason)} · ${b.until ? 'until ' + when(b.until) : 'until you unblock it'}</div></div><button data-unblock="${esc(b.ip)}">Unblock</button></div>`).join('')
-        : '<div class="sub">Nobody is blocked. Stratum blocks an address by itself after 10 wrong passwords in an hour.</div>') +
-        `<form class="toolbar" id="se-block" style="margin:14px 0 0"><input type="text" name="ip" placeholder="192.168.1.20" autocomplete="off" spellcheck="false" required style="width:170px" aria-label="Address to block">
-         <select name="hours" aria-label="For how long"><option value="24">1 day</option><option value="168">1 week</option><option value="0">always</option></select><button type="submit">Block</button></form>`) +
-     `</div>` +
-     panel('Signed in to Stratum', table(['User', 'Device', 'Address', 'Last seen', ''], d.sessions.map(s => `<tr><td><b>${esc(s.user)}</b></td><td>${esc(s.device || '–')}</td><td class="mono">${esc(s.ip || '–')}</td><td>${s.me ? 'this device' : agoText(s.seen)}</td>
-        <td style="text-align:right">${s.me ? '' : `<button data-out="${esc(s.id)}">Sign out</button>`}</td></tr>`)), {flush: true, right: others ? `<button id="se-others">Sign out all others</button>` : ''}) +
-     panel('Sign-ins to Stratum', d.events.length ? table(['When', 'What', 'User', 'Device', 'Address', ''], d.events.slice(0, 25).map(e => `<tr><td class="mono">${when(e.time)}</td><td><span class="pill ${label[e.kind][1]}">${label[e.kind][0]}</span></td>
-        <td>${esc(e.kind.endsWith('blocked') ? 'by ' + e.user : e.user)}</td><td>${esc(e.device)}</td><td class="mono">${esc(e.ip)}</td><td style="text-align:right">${e.kind === 'failed' ? blockBtn(e.ip) : ''}</td></tr>`)) : '<div class="sub" style="padding:14px">Nothing yet. New sign-ins show up here.</div>', {flush: true}) +
-     panel('Terminal sign-ins (SSH), last 7 days', !d.ssh ? '<div class="sub" style="padding:14px">Not checked yet. Click <b>Check again</b>.</div>' :
-        !ssh.failed.length && !ssh.accepted.length ? '<div class="sub" style="padding:14px">Nobody signed in or tried to.</div>' :
-        table(['When', 'What', 'User', 'Address', ''], ssh.failed.map(f => `<tr><td class="mono">${when(f.last)}</td><td><span class="pill warn">${f.count}× refused</span></td><td>${esc(f.users.join(', '))}</td><td class="mono">${esc(f.ip)}</td><td style="text-align:right">${blockBtn(f.ip)}</td></tr>`)
-          .concat(ssh.accepted.map(f => `<tr><td class="mono">${when(f.time)}</td><td><span class="pill good">Signed in</span></td><td>${esc(f.user)}</td><td class="mono">${/^(127\.|::1$)/.test(f.ip) ? 'Stratum\'s terminal' : esc(f.ip)}</td><td></td></tr>`))), {flush: true}) +
-     panel('Open doors on your network', !d.ports ? '<div class="sub" style="padding:14px">Not checked yet. Click <b>Check again</b>.</div>' :
-        table(['Port', 'Used by', 'Program'], lanPorts.map(p => `<tr><td class="mono">${p.port} <span class="sub">${p.proto}</span></td><td>${p.name ? `<b>${esc(p.name)}</b>` : '<span class="pill">not known</span>'}</td><td class="mono">${esc(p.program || '–')}</td></tr>`)) +
-        `<div class="sub" style="padding:12px 14px">Other devices at home can reach these. The internet normally can't, unless you opened them in your router.${inner ? ` ${inner} more can only be used by the server itself.` : ''}</div>`, {flush: true});
+    if (!page.open) return; const bad = D.checks.filter(c => c.state === 'warn').length, others = D.sessions.filter(s => !s.me).length, ssh = D.ssh || {failed: [], accepted: []}, open = (D.ports || []).filter(p => !p.local), inner = (D.ports || []).length - open.length;
+    btn(); morph(page.$('#se-n'), D.checked || bad ? hero(bad ? 'warn' : 'ok', bad ? 'shield' : 'check', bad ? `${plural(bad, 'thing')} to look at` : 'Nothing needs your attention', D.checked ? `Checked ${ago(D.checked)}.` : 'The full check hasn’t run yet. Press “Check now”.') : hero('', 'shield', 'Not checked yet', 'Press “Check now”. It takes a few seconds.'));
+    const ev = []; D.events.forEach(e => { const l = ev[ev.length - 1]; if (l && e.kind === 'failed' && l.kind === 'failed' && l.ip === e.ip && l.user === e.user) l.n++; else ev.push({...e, n: 1}); });
+    const doors = new Map(); open.forEach(p => { const k = p.name || p.program || 'Unknown program', d = doors.get(k) || {name: p.name, ports: [], by: new Set()}; if (!d.ports.includes(p.port)) d.ports.push(p.port); if (p.program) d.by.add(p.program); doors.set(k, d); });
+    morph(page.$('#se'), `<div class="se-a" data-key="a">`
+      + box('checks', 'Checks', D.checks.map(c => `<div class="li" data-key="${esc(c.title)}">${sq(c.state === 'warn' ? 'alert' : c.state === 'ok' ? 'check' : 'info', c.state === 'warn' ? 'warn' : c.state === 'ok' ? 'ok' : '')}<div class="t"><b>${esc(c.title)}</b><small>${codeOnly(c.text)}</small></div></div>`).join(''))
+      + box('events', 'Sign-ins', ev.length ? ev.slice(0, all ? 40 : 6).map(e => { const [i, t] = (EV[e.kind] || EV.login)(e); return li(t, [/blocked/.test(e.kind) ? `by ${esc(e.user)}` : esc(e.device), /blocked/.test(e.kind) ? '' : esc(e.ip), whenL(e.time)].filter(Boolean).join(', '), e.kind === 'failed' ? stop(e.ip) : '', i, `data-key="${e.time}${e.kind}"`); }).join('') + (ev.length > 6 && !all ? '<button type="button" class="clear add" data-all>Show more</button>' : '') : none('Nobody has signed in yet. New sign-ins show up here.'))
+      + box('ssh', 'Terminal sign-ins', !D.ssh ? none('Not checked yet.') : !ssh.failed.length && !ssh.accepted.length ? none('Nobody has signed in, or tried to.')
+        : ssh.failed.map(f => li(`${f.count === 1 ? 'One try' : `${f.count} tries`} as ${esc(listed(f.users))}, refused`, `${esc(f.ip)}, last ${whenL(f.last)}`, stop(f.ip), sq('lock', 'warn'), `data-key="f${esc(f.ip)}"`)).join('') + ssh.accepted.map(f => li(`${esc(f.user)} signed in`, `${/^(127\.|::1$)/.test(f.ip) ? 'From the Terminal page' : esc(f.ip)}, ${whenL(f.time)}`, '', sq('terminal', 'ok'), `data-key="a${f.time}"`)).join(''), 'Over SSH, in the last 7 days.')
+      + '</div><div class="se-b" data-key="b">'
+      + box('who', 'Signed in now', D.sessions.map(s => li(esc(s.user), [esc(s.device || 'Unknown device'), esc(s.ip), s.me ? '' : `seen ${ago(s.seen)}`].filter(Boolean).join(', '), s.me ? pill('This device') : `<button type="button" class="sm" data-out="${esc(s.id)}">Sign out</button>`, dev(s.device || ''), `data-key="${esc(s.id)}"`)).join('') + (others > 1 ? '<button type="button" class="clear add bad" data-others>Sign out all the others…</button>' : ''))
+      + box('blocks', 'Blocked', (D.blocks.length ? D.blocks.map(b => li(esc(b.ip), `${esc(b.reason)}, ${b.until ? 'until ' + whenL(b.until) : 'until you unblock it'}`, `<button type="button" class="sm" data-unblock="${esc(b.ip)}">Unblock</button>`, sq('shield', 'bad'), `data-key="${esc(b.ip)}"`)).join('') : none('Nobody is blocked.')) + `<button type="button" class="clear add" data-new>${icon('plus')}Block an address…</button>`, 'Stratum blocks an address by itself after 10 wrong passwords in an hour.')
+      + box('doors', 'What others can reach', !D.ports ? none('Not checked yet.') : !doors.size ? none('Nothing.') : [...doors].map(([k, d]) => li(esc(k), `${d.ports.length > 1 ? 'Ports' : 'Port'} ${listed(d.ports)}${d.name && d.by.size ? `, ${esc([...d.by].join(', '))}` : ''}`, d.name ? '' : pill('Not known', 'warn'), sq(d.name ? 'globe' : 'info', d.name ? '' : 'warn'), `data-key="${esc(k)}"`)).join(''), `Devices in your home can reach these. The internet can’t, unless you opened them in your router.${inner ? ` ${inner} more can only be used by the server itself.` : ''}`)
+      + '</div>');
   };
-  const load = async () => {
-    clearTimeout(timer);
-    try { d = await api('api/admin/security'); if (alive && document.activeElement?.closest('#se-block') == null) draw(); } catch (e) { fail(e); }
-    if (alive) timer = setTimeout(load, 15000);
-  };
-  const act = async (body, msg) => { try { await api('api/admin/security', {method: 'POST', body}); toast(msg); if (document.activeElement) document.activeElement.blur(); await load(); } catch (e) { fail(e); } };
-  $('#se').onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.out) act({op: 'sign-out', id: b.dataset.out}, 'signed out');
-    else if (b.id === 'se-others') { if (confirm('Sign out every other device? They need the password to get back in.')) act({op: 'sign-out-others'}, 'all other devices are signed out'); }
-    else if (b.dataset.unblock) act({op: 'unblock', ip: b.dataset.unblock}, 'unblocked');
-    else if (b.dataset.block && confirm(`Block ${b.dataset.block} for a week? That device can't reach the server at all.`)) act({op: 'block', ip: b.dataset.block, hours: 168}, 'blocked');
-  };
-  $('#se').onsubmit = e => {
-    e.preventDefault(); const f = new FormData(e.target);
-    act({op: 'block', ip: f.get('ip'), hours: +f.get('hours')}, 'blocked');
-  };
-  $('#se-check').onclick = async () => {
-    try { await api('api/admin/action', {method: 'POST', body: {action: 'refresh'}}); toast('checking… this takes a few seconds'); setTimeout(() => alive && load(), 6000); } catch (e) { fail(e); }
-  };
-  cleanup = () => { alive = false; clearTimeout(timer); };
-  await load();
+  const load = async () => { D = await api('api/admin/security'); draw(); };
+  const act = async (body, msg) => { await post('api/admin/security', body); await load(); toast(msg); };
+  const block = ip => ask({title: ip ? `Block ${ip}?` : 'Block an address', text: 'That device can’t reach the server at all, not even to sign in.', ok: 'Block', danger: !!ip,
+    fields: [!ip && {name: 'ip', label: 'Address', placeholder: '192.168.1.20'}, {name: 'hours', type: 'select', label: 'For how long', value: '168', options: [['24', 'One day'], ['168', 'One week'], ['0', 'Until I unblock it']]}].filter(Boolean), run: v => act({op: 'block', ip: ip || v.ip.trim(), hours: +v.hours}, 'Blocked')});
+  page.el.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b || !D) return;
+    if (b.id === 'se-c') { looking = true; btn(); try { await serverJob('refresh', page, 60); if (page.open) { await load(); toast('Checked'); } } catch (x) { fail(x); } looking = false; if (page.open) btn(); return; }
+    if ('all' in b.dataset) { all = true; return draw(); } if ('new' in b.dataset) return block(''); if (b.dataset.block) return block(b.dataset.block);
+    if ('others' in b.dataset) return sure('Sign out all the others?', 'Every other phone, computer and TV has to sign in again with a password.', 'Sign them out', true, () => act({op: 'sign-out-others'}, 'Everyone else is signed out'));
+    if (b.dataset.out || b.dataset.unblock) { b.disabled = true; try { await act(b.dataset.out ? {op: 'sign-out', id: b.dataset.out} : {op: 'unblock', ip: b.dataset.unblock}, b.dataset.out ? 'Signed out' : 'Unblocked'); } catch (x) { b.disabled = false; fail(x); } }
+  });
+  btn(); return page.every(15000, load);
 }
 
-// ------------------------------------------------------------ disk cleaner
-async function viewCleaner() {
-  if (!ME.user.admin) return viewDashboard();
-  view().innerHTML = pageHead('storage / disk cleaner', 'Disk cleaner', 'See what fills your disks and make room. Nothing is deleted until you choose it.',
-    `<button id="cl-sys">${icon('broom')} Clean up the system</button><button id="cl-scan" class="primary">${icon('search')} Scan</button>`) +
-    '<div id="cl-disks" class="cl-disks"></div><div id="cl-state"></div><div id="cl-body"></div><div id="cl-bar" class="cl-bar" hidden></div>';
-  let d = null, timer = null, alive = true, tab = 'duplicates', picked = new Map(), drawn = null, lastJob = null;
-  const key = f => f.share + '\n' + f.path;
-  const fileCell = f => `<b>${esc(f.path.split('/').pop())}</b><div class="sub">${esc([f.share, parentOf(f.path)].filter(Boolean).join(' / '))}</div>`;
-  const row = (f, extra = '', keep = null) => `<label class="cl-file${f.locked ? ' locked' : ''}"><input type="checkbox" data-k="${esc(key(f))}" ${keep ? `data-keep="${esc(key(keep))}"` : ''} data-size="${f.size}" ${f.locked ? 'disabled' : ''} ${picked.has(key(f)) ? 'checked' : ''}>
-     <span class="nm">${fileCell(f)}</span>${extra}<span class="mono">${bytes(f.size)}</span></label>`;
-  const bar = () => {
-    const n = picked.size, size = [...picked.values()].reduce((a, p) => a + p.size, 0);
-    $('#cl-bar').hidden = !n;
-    $('#cl-bar').innerHTML = `<b>${n} file${n > 1 ? 's' : ''} chosen</b><span>frees ${bytes(size)}</span><div class="grow"></div><button id="cl-none">Clear</button><button class="danger" id="cl-del">${icon('trash')} Delete…</button>`;
+// ---------------------------------------------------------------- cleaner
+const CL_KIND = n => (/\.(mkv|mp4|avi|mov|m4v|webm|ts|m2ts|wmv|mpe?g)$/i.test(n) ? 'video' : /\.(jpe?g|png|gif|webp|heic|bmp|tiff?)$/i.test(n) ? 'image' : /\.(mp3|flac|m4a|ogg|opus|wav|aac|wma)$/i.test(n) ? 'audio' : '');
+
+function viewCleaner(_, page) {
+  if (!ME.user.admin) return viewDashboard(_, page);
+  let D = null, tab = store.get('cl-tab', 'duplicates'), hid = 0, was = '', shown = '', freed = 0; const picked = new Map();
+  page.title('Cleaner');
+  page.draw(head('Cleaner', 'See what fills your disks and make room. Nothing is deleted until you choose it.', `<button type="button" class="primary" id="cl-go"></button>`) + '<div class="grid" id="cl-d"><div class="bone c c6"></div><div class="bone c c6"></div></div><div id="cl-n"></div><div id="cl-b"></div><div class="selbar" id="cl-s" hidden role="toolbar" aria-label="Chosen files"></div>');
+  const key = f => f.share + '\n' + f.path, busy = () => D && (D.scan.state === 'scanning' || !!(D.job && D.job.state === 'running')), $p = s => page.$(s);
+  const pic = f => { const k = CL_KIND(f.path); return k === 'video' || k === 'image' ? `<span class="pic">${icon(kindIcon(k))}<img loading="lazy" data-hide src="${thumbUrl(f.share, f.path, f.mtime)}" alt=""></span>` : k === 'audio' ? `<span class="pic">${icon('audio')}</span>` : docIcon(f.path); };
+  const row = (f, extra = '') => `<label class="cl-f" data-key="${esc(key(f))}"><input type="checkbox" data-size="${f.size}" ${f.locked ? 'disabled' : ''} ${picked.has(key(f)) ? 'checked' : ''}><span class="fp">${pic(f)}</span><span class="t"><b class="cut">${esc(f.path.split('/').pop())}</b><small class="cut">${esc([f.share, parentOf(f.path)].filter(Boolean).join(', '))}${f.locked ? ' (can’t be changed)' : ''}</small></span>${extra}<span class="num">${bytes(f.size)}</span></label>`;
+
+  // ---- the disks: what each shared folder takes of them
+  const disks = () => {
+    const r = D.result, size = n => { const s = r && r.shares.find(v => v.name === n); return s ? s.size : 0; }, names = D.disks.flatMap(d => d.shares);
+    return D.disks.map(d => {
+      const parts = d.shares.map(n => [n, size(n), `var(--s${names.indexOf(n) % 8 + 1})`]).filter(p => p[1] > d.total * .002).sort((a, b) => b[1] - a[1]), rest = Math.max(0, d.used - parts.reduce((a, p) => a + p[1], 0)), sys = !d.shares.length, p = d.used / d.total * 100;
+      const segs_ = parts.length ? [...parts, ...(rest > d.total * .004 ? [['Everything else', rest, 'var(--faint)']] : [])] : [[sys ? 'Linux, apps and Stratum' : 'Used', d.used, p > 90 ? 'var(--bad)' : p > 80 ? 'var(--warn)' : 'var(--accent)']];
+      return `<section class="card c6 cl-k" data-key="${d.dev}"><div class="card-h"><h2>${sys ? 'System disk' : esc(listed(d.shares))}</h2><div class="right"><b>${bytes(d.free)} free</b> of ${bytes(d.total)}</div></div><div class="cl-m" role="img" aria-label="${Math.round(p)}% full">${segs_.map(([, v, c]) => `<i style="width:${(v / d.total * 100).toFixed(2)}%;background:${c}"></i>`).join('')}</div>
+        <div class="cl-l">${segs_.map(([n, v, c]) => `<span><i style="background:${c}"></i>${esc(n)} <b>${bytes(v)}</b></span>`).join('')}</div></section>`;
+    }).join('') + `<section class="card ${D.disks.length % 2 ? 'c6' : 'c12'} cl-y" data-key="sys"><div class="li"><span class="sq">${icon('server')}</span><div class="t"><b>Clean up the system</b><small>Old update files, system logs and leftovers from app updates. Your own files are not touched.</small></div><button type="button" data-sys>Clean up…</button></div></section>`;
   };
-  const body = () => {
-    const r = d.result; if (!r) return '';
-    const vw = r.versions.reduce((a, v) => a + v.waste, 0);
-    const tabs = [['duplicates', 'Duplicates', r.duplicates_waste], ['versions', 'Films in two versions', vw], ['biggest', 'Biggest files', null], ['junk', 'Leftovers', r.junk_size], ['folders', 'What fills it', null]];
-    const total = r.shares.reduce((a, s) => a + s.size, 0) || 1;
-    const content = {
-      duplicates: () => r.duplicates.length ? `<div class="toolbar"><button id="cl-auto">Choose all extra copies</button><span class="sub">One copy of each file always stays. Each copy is compared byte for byte before it's deleted.</span></div>` +
-        r.duplicates.map(g => `<div class="cl-group"><div class="cl-gh"><b>${g.files.length} copies</b><span class="sub">${bytes(g.waste)} wasted</span></div>${g.files.map((f, i) => row(f, i ? '' : '<span class="pill good">keep</span>', i ? g.files[0] : g.files[1])).join('')}</div>`).join('') : '<div class="empty">No duplicate files. Nice.</div>',
-      versions: () => r.versions.length ? '<div class="sub" style="margin-bottom:12px">The same film more than once, usually in different quality. Check before you delete: a special edition can look the same here.</div>' +
-        r.versions.map(g => `<div class="cl-group"><div class="cl-gh"><b>${esc(g.title)}${g.year ? ` (${g.year})` : ''}${g.episode ? ' ' + esc(g.episode) : ''}</b></div>${g.files.map(f => row(f, f.quality ? `<span class="pill">${esc(f.quality)}</span>` : '')).join('')}</div>`).join('') : '<div class="empty">No film is there twice.</div>',
-      biggest: () => r.biggest.length ? `<div class="cl-group">${r.biggest.map(f => row(f)).join('')}</div>` : '<div class="empty">No files over 50 MB.</div>',
-      junk: () => r.junk.length ? `<div class="toolbar"><button id="cl-junk">Choose all</button><span class="sub">Unfinished downloads and hidden files left behind by Windows and Mac.</span></div><div class="cl-group">${r.junk.map(f => row(f)).join('')}</div>` : '<div class="empty">No leftovers found.</div>',
-      folders: () => `<div class="se-grid">${panel('Shares', r.shares.map(s => `<div class="cl-use"><div><b>${esc(s.name)}</b><span class="sub">${s.files} files</span><span class="mono">${bytes(s.size)}</span></div><div class="meter"><i style="width:${s.size / total * 100}%"></i></div></div>`).join('') || '<div class="sub">empty</div>')}
-        ${panel('Biggest folders', r.folders.map(f => `<a class="cl-use" href="${route(['files', f.share, ...f.path.split('/')])}"><div><b>${esc(f.path)}</b><span class="sub">${esc(f.share)}</span><span class="mono">${bytes(f.size)}</span></div><div class="meter"><i style="width:${f.size / (r.folders[0].size || 1) * 100}%"></i></div></a>`).join('') || '<div class="sub">no folders</div>')}</div>`,
+  const NONE = {duplicates: ['No file is saved twice', ''], versions: ['No film is there twice', ''], biggest: ['No big files', 'Nothing is over 50 MB.'], junk: ['No leftovers', '']};
+  const results = () => {
+    const r = D.result, T = [['duplicates', 'Saved twice', r.duplicates_waste, r.duplicates.length], ['versions', 'Films in two versions', r.versions.reduce((a, v) => a + v.waste, 0), r.versions.length], ['junk', 'Leftovers', r.junk_size, r.junk.length], ['biggest', 'Biggest files', r.biggest.reduce((a, f) => a + f.size, 0), r.biggest.length], ['folders', 'Biggest folders', r.shares.reduce((a, s) => a + s.size, 0), 1]];
+    if (!T.some(t => t[0] === tab)) tab = 'duplicates';
+    const top = (text, btn = '') => `<div class="cl-h"><p class="cap">${text}</p>${btn}</div>`, L = r[tab] || [], max = (r.folders[0] || {}).size || 1;
+    const body = tab !== 'folders' && !L.length ? empty('check', NONE[tab][0], NONE[tab][1]) : {
+      duplicates: () => top('One copy of each file always stays. Before a copy is deleted, it is compared with the one that stays, byte for byte.', '<button type="button" data-auto>Choose all extra copies</button>') + L.map(g => `<div class="cl-g" data-key="${esc(key(g.files[0]))}">${g.files.map((f, i) => row(f, i ? '' : pill('Keep', 'ok'))).join('')}</div>`).join(''),
+      versions: () => top('Usually the same film in different quality. Look before you delete: a special edition can look the same here.') + L.map(g => `<div class="cl-g" data-key="${esc(g.title + g.year + g.episode)}"><h3>${esc(g.title)}${g.year ? ` (${g.year})` : ''}${g.episode ? ' ' + esc(g.episode) : ''}</h3>${g.files.map(f => row(f, f.quality ? pill(esc(f.quality)) : '')).join('')}</div>`).join(''),
+      junk: () => top('Unfinished downloads, and hidden files that Windows and Mac left behind.', '<button type="button" data-every>Choose all</button>') + `<div class="cl-g">${L.map(f => row(f)).join('')}</div>`,
+      biggest: () => `<div class="cl-g">${L.map(f => row(f)).join('')}</div>`,
+      folders: () => (r.folders.length ? r.folders.map(f => `<a class="cl-u" href="${route(['files', f.share, ...f.path.split('/')])}"><span class="fp">${FOLD}</span><span class="t"><b class="cut">${esc(f.path)}</b><small class="cut">${esc(f.share)}</small></span><span class="cl-v"><i style="width:${(f.size / max * 100).toFixed(1)}%"></i></span><span class="num">${bytes(f.size)}</span></a>`).join('') : empty('folder', 'No folders yet', '')),
     }[tab]();
-    return `<div class="cl-tabs" role="tablist">${tabs.map(([k, n, s]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-tab="${k}">${n}${s ? ` <span class="sub">${bytes(s)}</span>` : ''}</button>`).join('')}</div>${content}`;
+    return `<div class="cl-t" role="tablist" data-key="tabs"><i class="cl-on"></i>${T.map(([k, n, s, c]) => `<button type="button" class="clear" role="tab" data-tab="${k}" aria-selected="${k === tab}"><b class="num">${c ? bytes(s) : 'None'}</b><span>${n}</span></button>`).join('')}</div><section class="card cl-c" data-key="c-${tab}">${body}</section><p class="g-c" data-key="f">Looked through ${plural(r.files, 'file')}${D.scan.time ? `, ${whenL(D.scan.time)}` : ''}.</p>`;
   };
+  const on = glide => { const b = $p('.cl-t [aria-selected=true]'), i = $p('.cl-on'); if (!b || !i) return; if (!glide) i.style.transition = 'none'; i.style.transform = `translate(${b.offsetLeft}px,${b.offsetTop}px)`; i.style.width = b.offsetWidth + 'px'; i.style.height = b.offsetHeight + 'px'; if (!glide) { i.offsetWidth; i.style.transition = ''; } };
+  const bar = () => {
+    const n = busy() ? 0 : picked.size, s = $p('#cl-s'), size = [...picked.values()].reduce((a, v) => a + v, 0), up = s.hidden;
+    if (n) { s.hidden = false; s.innerHTML = `<b>${plural(n, 'file')}, ${bytes(size)}</b><button type="button" class="ib" data-clear aria-label="Choose none">${icon('x')}</button><button type="button" class="red cl-del" data-del>Delete…</button>`; if (up) anim(s, [{opacity: 0, transform: 'translateY(30px) scale(.94)'}, {opacity: 1, transform: 'none'}], 'bouncy'); } else s.hidden = true;
+  };
+  const sync = () => { page.$$('.cl-f').forEach(l => { $('input', l).checked = picked.has(l.dataset.key); }); bar(); };
   const draw = () => {
-    const s = d.scan, j = d.job, busy = s.state === 'scanning' || (j && j.state === 'running');
-    $('#cl-disks').innerHTML = d.disks.map(x => { const p = x.used / x.total * 100; return `<section class="panel"><div class="pb"><div class="sub">${x.shares.length ? 'share' + (x.shares.length > 1 ? 's' : '') + ': ' + esc(x.shares.join(', ')) : 'system disk'}</div>
-      <div class="cl-free">${bytes(x.free)} <small>free of ${bytes(x.total)}</small></div><div class="meter"><i style="width:${p}%;background:${col(p)}"></i></div></div></section>`; }).join('');
-    $('#cl-scan').disabled = busy;
-    $('#cl-state').innerHTML = s.state === 'scanning' ? boxNote('info', 'search', 'scanning', esc(s.step) + '…', `${s.files} files so far. You can leave this page.`) :
-      s.state === 'failed' ? boxNote('crit', 'alert', 'scan failed', esc(s.error)) :
-      j && j.state === 'running' ? boxNote('info', 'broom', 'cleaning', `${j.done} of ${j.total} files`, esc(j.step)) :
-      j && Date.now() / 1000 - j.time < 300 ? boxNote(j.errors.length ? 'warn' : 'ok', 'broom', 'finished', `Freed ${bytes(j.freed)}`, j.errors.map(esc).join('<br>')) :
-      s.state === 'idle' ? `<div class="empty">Click <b>Scan</b> to look for duplicates, big files and leftovers.</div>` : '';
-    const sig = d.result && JSON.stringify([tab, d.scan.time, j && j.time, d.result.duplicates_waste, d.result.biggest.length]);
-    if (sig !== drawn) { drawn = sig; $('#cl-body').innerHTML = body(); }
-    if (lastJob === 'running' && j && j.state === 'done') { picked.clear(); drawn = null; $('#cl-body').innerHTML = body(); toast(`freed ${bytes(j.freed)}`); }
-    lastJob = j && j.state;
-    bar();
-    clearTimeout(timer);
-    if (alive && busy) timer = setTimeout(load, 1000);
+    if (!page.open) return; const s = D.scan, j = D.job, b = $p('#cl-go'), go = s.state === 'scanning', x = `<button type="button" class="ib clear x" data-hide aria-label="Close">${icon('x')}</button>`;
+    b.hidden = !D.result && !go; b.disabled = busy(); b.innerHTML = go ? `${SPIN}<span>Scanning…</span>` : `${icon('search')}<span>${D.result ? 'Scan again' : 'Scan'}</span>`;
+    morph($p('#cl-d'), disks());
+    const done = j && j.state === 'done' && (D.now || Date.now() / 1000) - j.time < 300 && hid !== j.time;
+    morph($p('#cl-n'), go ? hero('', 'spin', esc(s.step), `${plural(s.files, 'file')} so far. You can leave this page.`) : s.state === 'failed' ? note('crit', 'alert', 'The scan stopped', esc(s.error))
+      : j && j.state === 'running' ? hero('', 'spin', `${j.done} of ${plural(j.total, 'file')} deleted`, esc(j.step)) : done ? (j.errors.length ? note('warn', 'alert', `Freed ${bytes(j.freed)}, but not everything could be deleted`, j.errors.map(esc).join('<br>'), x) : hero('ok', 'check', `Freed <span class="num" id="cl-fr">${bytes(j.freed)}</span>`, 'The files are gone from the disk.', x))
+      : !D.result ? `<section class="card">${empty('broom', 'Find out what you can delete', 'Stratum looks for files saved twice, films in two versions, leftovers and the biggest files. It only looks. On a full disk it takes a few minutes.', '<button type="button" class="primary" data-scan>Scan</button>')}</section>` : '');
+    const sig = D.result ? JSON.stringify([tab, s.time, j && j.state === 'done' && j.time, D.result.duplicates_waste, D.result.biggest.length, D.result.junk_size]) : '', first = !shown;
+    if (sig !== shown) { shown = sig; const box = $p('#cl-b'); morph(box, D.result ? results() : ''); on(!first); }
+    $p('#cl-b').inert = busy(); $p('#cl-b').classList.toggle('wait', busy());
+    if (was === 'job' && j && j.state === 'done') { picked.clear(); sync(); forgetLibrary(); freed = j.freed; const f = $p('#cl-fr'); if (f && !calm.matches) { f._n = 0; num(f, 0, bytes); num(f, freed, bytes); } }
+    was = j && j.state === 'running' ? 'job' : go ? 'scan' : 'idle'; bar();
   };
-  const load = async () => { try { d = await api('api/admin/cleaner'); if (alive) draw(); } catch (e) { fail(e); } };
-  const pick = (box, on) => {
-    box.checked = on;
-    if (on) picked.set(box.dataset.k, {size: +box.dataset.size, keep: box.dataset.keep || null}); else picked.delete(box.dataset.k);
+  const load = async () => { D = await api('api/admin/cleaner'); draw(); };
+  const scan = async () => { try { picked.clear(); await post('api/admin/cleaner/scan', {}); D.scan = {state: 'scanning', files: 0, step: 'Looking through your files'}; draw(); } catch (e) { fail(e); } };
+  const remove = () => {
+    const list = [...picked.keys()], split = k => { const i = k.indexOf('\n'); return {share: k.slice(0, i), path: k.slice(i + 1)}; }, size = [...picked.values()].reduce((a, v) => a + v, 0);
+    ask({title: `Delete ${plural(list.length, 'file')}?`, text: `This frees ${bytes(size)}. There is no trash, so ${list.length > 1 ? 'they' : 'it'} can’t be brought back.`, ok: 'Delete for good', danger: true,
+      html: `<div class="cl-w">${list.slice(0, 100).map(k => { const f = split(k); return `<div><b class="cut">${esc(f.path.split('/').pop())}</b><small class="cut">${esc([f.share, parentOf(f.path)].filter(Boolean).join(', '))}</small></div>`; }).join('')}${list.length > 100 ? `<div><small>and ${list.length - 100} more</small></div>` : ''}</div>`,
+      run: async () => {  // each copy is checked against one that stays
+        const groups = tab === 'duplicates' ? D.result.duplicates : [];
+        await post('api/admin/cleaner/delete', {items: list.map(k => { const g = groups.find(v => v.files.some(f => key(f) === k)), stay = g && g.files.find(f => !picked.has(key(f))); return {...split(k), keep: stay ? {share: stay.share, path: stay.path} : null}; })}); was = 'job'; await load(); scrollTo({top: 0, behavior: calm.matches ? 'auto' : 'smooth'});
+      }});
   };
-  $('#cl-body').onchange = e => {
-    if (!e.target.dataset.k) return;
-    pick(e.target, e.target.checked);
-    const g = e.target.closest('.cl-group');
-    if (tab === 'duplicates' && g && $$('input', g).every(i => i.checked)) { pick(e.target, false); toast('one copy has to stay', true); }
-    bar();
-  };
-  $('#cl-body').onclick = e => {
-    const t = e.target.closest('[data-tab]');
-    if (t) { tab = t.dataset.tab; picked.clear(); drawn = null; draw(); }
-    else if (e.target.closest('#cl-auto')) { $$('.cl-group', $('#cl-body')).forEach(g => $$('input', g).forEach((i, n) => { if (!i.disabled) pick(i, n > 0); })); bar(); }
-    else if (e.target.closest('#cl-junk')) { $$('.cl-group input', $('#cl-body')).forEach(i => { if (!i.disabled) pick(i, true); }); bar(); }
-  };
-  $('#cl-bar').onclick = e => {
-    if (e.target.closest('#cl-none')) { picked.clear(); drawn = null; draw(); }
-    if (!e.target.closest('#cl-del')) return;
-    const list = [...picked.entries()], split = k => { const i = k.indexOf('\n'); return {share: k.slice(0, i), path: k.slice(i + 1)}; };
-    const m = modal(`<h3>Delete ${list.length} file${list.length > 1 ? 's' : ''}?</h3><div class="sub">This frees ${bytes(list.reduce((a, [, p]) => a + p.size, 0))}. There is no trash, so they can't be brought back.</div>
-      <div class="cl-confirm">${list.slice(0, 100).map(([k]) => `<div>${esc(k.replace('\n', ' / '))}</div>`).join('')}${list.length > 100 ? `<div>… and ${list.length - 100} more</div>` : ''}</div>
-      <div class="toolbar" style="margin:0"><button class="danger" id="cl-yes">Delete for good</button><button data-close>Cancel</button></div>`);
-    m.querySelector('#cl-yes').onclick = async () => {
-      // the copy that is checked against must be one that stays
-      const groups = tab === 'duplicates' ? d.result.duplicates : [];
-      const items = list.map(([k]) => { const g = groups.find(x => x.files.some(f => key(f) === k)), stay = g && g.files.find(f => !picked.has(key(f)));
-        return {...split(k), keep: stay ? {share: stay.share, path: stay.path} : null}; });
-      try { await api('api/admin/cleaner/delete', {method: 'POST', body: {items}}); m.remove(); lastJob = 'running'; await load(); } catch (e2) { fail(e2); }
-    };
-  };
-  $('#cl-scan').onclick = async () => { try { picked.clear(); await api('api/admin/cleaner/scan', {method: 'POST', body: {}}); await load(); } catch (e) { fail(e); } };
-  $('#cl-sys').onclick = async () => {
-    if (!confirm('Clean up the system disk?\n\nThis removes downloaded update files, old system logs and leftovers from app updates. Your own files are not touched.')) return;
-    try { await api('api/admin/action', {method: 'POST', body: {action: 'clean-system'}}); toast('cleaning… the result is under Administration → action log'); setTimeout(() => alive && load(), 8000); } catch (e) { fail(e); }
-  };
-  cleanup = () => { alive = false; clearTimeout(timer); };
-  await load();
+  page.el.addEventListener('change', e => {
+    const l = e.target.closest('.cl-f'); if (!l) return; const k = l.dataset.key; if (e.target.checked) picked.set(k, +e.target.dataset.size); else picked.delete(k);
+    const g = tab === 'duplicates' && D.result.duplicates.find(v => v.files.some(f => key(f) === k)); if (g && g.files.every(f => picked.has(key(f)))) { picked.delete(k); e.target.checked = false; shake(l); toast('One copy has to stay', true); } bar();
+  });
+  page.el.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
+    if (b.id === 'cl-go' || 'scan' in d) return scan(); if ('hide' in d) { hid = D.job.time; return draw(); } if ('clear' in d) { picked.clear(); return sync(); } if ('del' in d) return remove();
+    if (d.tab) { if (d.tab === tab) return; tab = d.tab; store.set('cl-tab', tab); picked.clear(); page.$$('.cl-t button').forEach(t => t.setAttribute('aria-selected', t === b)); on(true); b.scrollIntoView({block: 'nearest', inline: 'center', behavior: calm.matches ? 'auto' : 'smooth'}); return draw(); }
+    if ('auto' in d) { D.result.duplicates.forEach(g => g.files.slice(1).forEach(f => { if (!f.locked) picked.set(key(f), f.size); })); return sync(); }
+    if ('every' in d) { D.result.junk.forEach(f => { if (!f.locked) picked.set(key(f), f.size); }); return sync(); }
+    if ('sys' in d && await sure('Clean up the system?', 'It removes downloaded update files, old system logs and leftovers from app updates. Your own files are not touched.', 'Clean up', false)) {
+      const free = l => l.reduce((a, v) => a + v.free, 0), before = free(D.disks); b.disabled = true; b.innerHTML = `${SPIN}Cleaning…`;
+      try { if (await serverJob('clean-system', page, 180)) { await load(); const got = free(D.disks) - before; toast(got > 1e6 ? `Freed ${bytes(got)}` : 'The system is clean'); } } catch (x) { fail(x); } if (b.isConnected) { b.disabled = false; b.textContent = 'Clean up…'; }
+    }
+  });
+  const size = () => on(false); addEventListener('resize', size); page.leave(() => removeEventListener('resize', size));
+  return page.every(1000, () => (!D || busy() ? load() : null));
 }

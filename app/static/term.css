@@ -1,7 +1,7 @@
 /* Stratum browser terminal (shared by the main site and the tablet panel) */
 .st-term{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:#0b0e13;border:1px solid #1f242d;border-radius:8px;overflow:hidden}
-.st-screen{flex:1;min-height:0;padding:8px 4px 4px 10px}
-.st-screen .xterm{height:100%}
+.st-screen{flex:1;min-height:0}
+.st-screen .xterm{height:100%;padding:8px 4px 4px 10px}
 .st-screen .xterm-viewport{background:#0b0e13!important}
 .st-keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-top:1px solid #1f242d;background:#111419}
 .st-keys button{font:500 13px ui-monospace,Menlo,Consolas,monospace;min-width:40px;height:34px;padding:0 10px;border-radius:6px;

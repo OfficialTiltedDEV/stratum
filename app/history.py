@@ -13,7 +13,7 @@ import time
 from . import fans, stats
 
 TIERS = ((60, 3 * 86400), (900, 35 * 86400), (3600, 800 * 86400))  # (seconds per row, how long it is kept)
-RANGES = {"day": 86400, "week": 7 * 86400, "month": 30 * 86400, "year": 365 * 86400}
+RANGES = {"hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400, "year": 365 * 86400}
 BUCKETS = (60, 120, 300, 600, 1800, 3600, 7200, 21600, 86400)
 MAX_POINTS = 400
 SAMPLE_EVERY = 10       # seconds
@@ -220,7 +220,7 @@ class History:
 
     def _energy(self, name):
         """kWh and cost per hour, day or month, from the electricity meter's own file."""
-        if not self.energy:
+        if not self.energy or name == "hour":
             return None
         now = dt.datetime.now()
         with self.energy.lock:

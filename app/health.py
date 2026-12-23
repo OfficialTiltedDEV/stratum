@@ -345,7 +345,7 @@ def fix_permissions(data_dir, log, safe_root=None, owner="stratum"):
             shares = json.load(f).get("shares", [])
         pw = pwd.getpwnam(owner)
     except (OSError, ValueError, KeyError) as e:
-        log.append(f"Can't fix permissions: {e}")
+        log.append(f"Can’t fix permissions: {e}")
         return
     uid, gid = pw.pw_uid, pw.pw_gid
     for sh in shares:
@@ -354,7 +354,7 @@ def fix_permissions(data_dir, log, safe_root=None, owner="stratum"):
             log.append(f"Skipped '{sh.get('name')}' ({real}): only folders inside {safe_root} are changed")
             continue
         if not os.path.isdir(real):
-            log.append(f"Skipped '{sh.get('name')}': {real} isn't there (disk not attached?)")
+            log.append(f"Skipped “{sh.get('name')}”: {real} isn’t there (disk not attached?)")
             continue
         changed = failed = 0
         for root, dirs, files_ in os.walk(real):
@@ -373,7 +373,7 @@ def fix_permissions(data_dir, log, safe_root=None, owner="stratum"):
                 except OSError:
                     failed += 1
         log.append(f"'{sh.get('name')}' ({real}): {changed} item(s) handed to Stratum" +
-                   (f", {failed} couldn't be changed (this disk's file system may not store owners)" if failed else ""))
+                   (f", {failed} couldn’t be changed (this disk’s file system may not store owners)" if failed else ""))
 
 
 def clean_system(log, stamp):

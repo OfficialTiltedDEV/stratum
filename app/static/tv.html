@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="web tv">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,30 +7,30 @@
 <link rel="icon" href="static/icon.svg">
 <script src="static/theme.js"></script>
 <link rel="stylesheet" href="static/themes.css">
+<link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/app-themes.css">
 <link rel="stylesheet" href="static/tv.css">
 </head>
 <body>
-<div id="intro" aria-hidden="true">
-  <svg viewBox="0 0 200 170"><path class="l3" d="M100 92 20 132l80 34 80-34z"/><path class="l2" d="M100 58 20 98l80 34 80-34z"/><path class="l1" d="M100 24 20 64l80 34 80-34z"/></svg>
-  <div class="in-word"><span>S</span><span>T</span><span>R</span><span>A</span><span>T</span><span>U</span><span>M</span></div><div class="in-line"></div><div class="in-tv">TV</div><div class="in-ver" id="in-ver"></div>
+<div class="backdrop" aria-hidden="true"></div>
+<div id="root">
+  <div id="art" aria-hidden="true"></div>
+  <header class="t-bar">
+    <div class="t-me"><span class="appicon" id="logo"></span><b>Stratum</b><small id="ver"></small></div>
+    <nav class="t-tabs" id="tabs" aria-label="Pages"><i></i><span data-tab="films">Films</span><span data-tab="over">Overview</span><span data-tab="files">Files</span></nav>
+    <div class="t-end"><div class="t-st" id="state" role="status"></div><time class="t-clock" id="clock"><i></i><i></i><b>:</b><i></i><i></i></time></div>
+  </header>
+  <main id="films"><div class="t-h" id="hero"></div><div class="t-rows"><div id="rows"></div></div></main>
+  <main id="over" hidden></main>
+  <main id="files" hidden></main>
+  <section id="film" hidden></section>
 </div>
-<div id="backdrop"><canvas id="bd-img" width="64" height="36"></canvas></div>
-<header class="bar">
-  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>STRATUM <b>TV</b><small id="ver"></small></div>
-  <nav class="tabs" id="tabs"><span data-tab="films">Films</span><span data-tab="overview">Overview</span><span data-tab="files">Files</span></nav>
-  <div class="stats" id="stats"></div>
-  <div class="clock"><b id="clock">--:--</b><span id="date"></span></div>
-</header>
-<main id="films" class="page">
-  <section class="hero" id="hero"></section>
-  <div class="rows" id="rows"><div class="hint">Loading your films…</div></div>
-</main>
-<main id="overview" class="page" hidden><div class="ov" id="ov"><div class="hint">Loading…</div></div></main>
-<main id="files" class="page" hidden><div class="fm"><div class="fm-path" id="fm-path"></div><div class="fm-list" id="fm-list"></div></div></main>
-<div id="detail" hidden></div>
-<div id="viewer" hidden><img id="vw-img" alt=""><div class="vw-cap" id="vw-cap"></div></div>
-<div id="saver" hidden><div class="sv-in" id="sv-in"><div class="sv-text"><b id="sv-clock"></b><span id="sv-date"></span></div><div id="sv-note"></div><div id="sv-stats"></div></div></div>
-<div id="toast" hidden></div>
+<div id="going" hidden></div>
+<div id="viewer" hidden></div>
+<div id="saver" hidden></div>
+<div id="intro" aria-hidden="true"></div>
+<script src="static/ui.js"></script>
+<script src="static/board.js"></script>
 <script src="static/tv.js"></script>
 </body>
 </html>

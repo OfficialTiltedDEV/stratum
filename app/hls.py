@@ -18,6 +18,7 @@ from . import media
 IDLE_STOP = 600          # stop a session nobody has fetched from for 10 minutes
 SEGMENT = 4              # seconds per piece
 SEG_RE = re.compile(r"^seg\d{5}\.ts$")
+INF_RE = re.compile(r"#EXTINF:([\d.]+)")
 
 
 class HlsBusy(Exception):
@@ -38,7 +39,8 @@ class HlsManager:
         cmd = cmd[:cmd.index("-movflags")]  # keep inputs, mapping and codecs; replace the output part
         if "-i" in cmd:
             # read at most twice real time, so we don't convert (and store) a whole film nobody watches
-            cmd[cmd.index("-i"):cmd.index("-i")] = ["-readrate", "2"]
+            # (but the first part at full speed: then the film starts at once)
+            cmd[cmd.index("-i"):cmd.index("-i")] = ["-readrate", "2"] + (["-readrate_initial_burst", "40"] if media.can_burst() else [])
         if "copy" not in cmd:
             cmd += ["-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT})"]
         cmd += ["-f", "hls", "-hls_time", str(SEGMENT), "-hls_list_size", "0", "-hls_playlist_type", "event",
@@ -46,10 +48,10 @@ class HlsManager:
                 "-hls_segment_filename", os.path.join(out, "seg%05d.ts"), os.path.join(out, "index.m3u8")]
         return cmd, used_hw
 
-    def start(self, user, path, start, info):
+    def start(self, user, path, start, info, viewer=None):
         if not media.FFMPEG:
             raise RuntimeError("Install ffmpeg on the server to play this format")
-        if not media.transcode_slots.acquire(blocking=False):
+        if not media.transcode_slots.acquire(timeout=media.SLOT_WAIT):
             raise HlsBusy("The server is busy converting other videos. Try again soon.")
         sid = secrets.token_urlsafe(18)
         out = os.path.join(self.root, sid)
@@ -63,7 +65,7 @@ class HlsManager:
             shutil.rmtree(out, ignore_errors=True)
             raise
         with self.lock:
-            self.sessions[sid] = {"proc": proc, "dir": out, "last": time.time(), "user": user, "path": path,
+            self.sessions[sid] = {"proc": proc, "dir": out, "last": time.time(), "user": user, "viewer": viewer or user, "path": path,
                                   "start": start, "info": info, "hw": used_hw, "log": log}
         return sid
 
@@ -75,20 +77,25 @@ class HlsManager:
             return s
 
     def playlist(self, sid):
-        """Wait (up to ~25 s) until the first pieces exist, then return the playlist text."""
+        """Wait (up to ~25 s) until the first pieces exist, then return the playlist text. Players start more
+        reliably with a few pieces to begin with, so the first time wait a moment longer for two or three."""
         s = self._session(sid)
         if not s:
             return None
         index = os.path.join(s["dir"], "index.m3u8")
-        deadline = time.time() + 25
+        deadline, first = time.time() + 25, None
         while time.time() < deadline:
             try:
                 text = open(index).read()
-                if "#EXTINF" in text:
-                    return text
+                n = text.count("#EXTINF")
+                if n:
+                    first = first or time.time()
+                    if s.get("ready") or n >= 3 or (n == 2 and sum(map(float, INF_RE.findall(text))) > 12) or "#EXT-X-ENDLIST" in text or time.time() - first > 3:
+                        s["ready"] = True
+                        return text
             except OSError:
                 pass
-            if s["proc"].poll() is not None:
+            if s["proc"].poll() is not None and not first:
                 if s["hw"]:  # the graphics chip couldn't do it: start again on the CPU
                     s["log"].close()
                     cmd, s["hw"] = self._command(s["path"], s["start"], s["info"], s["dir"], hw=False)
@@ -97,8 +104,8 @@ class HlsManager:
                                                  stderr=s["log"])
                     continue
                 err = self.error(sid)
-                raise RuntimeError("The conversion failed: " + (err or "unknown error"))
-            time.sleep(0.3)
+                raise RuntimeError(media.why_failed(err))
+            time.sleep(0.1)
         raise RuntimeError("The conversion is taking too long to start")
 
     def segment(self, sid, name):
@@ -129,10 +136,10 @@ class HlsManager:
         shutil.rmtree(s["dir"], ignore_errors=True)
         media.transcode_slots.release()
 
-    def stop_user_path(self, user, path):
-        """A new session for the same video (seeking) replaces the old one."""
+    def replace(self, viewer, path):
+        """A new session for the same video on the same device (seeking) replaces the old one."""
         with self.lock:
-            old = [k for k, s in self.sessions.items() if s["user"] == user and s["path"] == path]
+            old = [k for k, s in self.sessions.items() if s["viewer"] == viewer and s["path"] == path]
         for k in old:
             self.stop(k)
 

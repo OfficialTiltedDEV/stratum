@@ -208,7 +208,7 @@ class Controller:
             self.release_errors.pop(pwm_path, None)
         else:
             # Nothing the driver accepts gives the fan back: keep it safe at full speed and say so.
-            self.release_errors[pwm_path] = ("the motherboard's sensor driver didn't accept automatic mode ("
+            self.release_errors[pwm_path] = ("the motherboard’s sensor driver didn’t accept automatic mode ("
                                              + "; ".join(tried) + "). Restart the server to give it back.")
             try:
                 self._write(en, "1")
@@ -242,7 +242,7 @@ class Controller:
             else:
                 t = cpu if c.get("sensor") == "cpu" else temps.get(c.get("sensor"))
                 if t is None:
-                    pct, status["safety"] = 100, "a temperature can't be read: fans at 100%"
+                    pct, status["safety"] = 100, "a temperature can’t be read: fans at 100%"
                 else:
                     pct = curve_percent(c["curve"], t)
             if hot:
@@ -328,4 +328,4 @@ def detect(log):
         log.append(f"Found {len(after)} fan sensor(s) with the {mod} driver; it now loads at every start-up.")
     else:
         log.append("No extra fan sensors found. Tried: " + "; ".join(tried) +
-                   ". Some motherboards don't expose fans to Linux at all.")
+                   ". Some motherboards don’t expose fans to Linux at all.")

@@ -1,7 +1,7 @@
 """Movie and series information: title, year, poster, description and rating.
 
 The title and year come from the file name; details come from TMDB (with a free API key set under
-Administration) or, without a key, from Wikipedia. Results and posters are cached on disk.
+Settings) or, without a key, from Wikipedia. Results and posters are cached on disk.
 """
 
 import hashlib
@@ -84,7 +84,7 @@ class Meta:
     def save_settings(self, enabled, tmdb_key, language):
         key = (tmdb_key or "").strip()
         if key and not re.match(r"^[A-Za-z0-9._-]{20,400}$", key):
-            raise ValueError("That doesn't look like a TMDB API key or read access token")
+            raise ValueError("That doesn’t look like a TMDB API key or read access token")
         lang = (language or "en-US").strip()
         if not re.match(r"^[a-z]{2}(-[A-Z]{2})?$", lang):
             raise ValueError("Language looks like en-US or nb-NO")

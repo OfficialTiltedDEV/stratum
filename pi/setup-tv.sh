@@ -4,7 +4,7 @@
 #
 # On the Pi:
 #   curl -fsSL https://raw.githubusercontent.com/OfficialTiltedDEV/stratum/main/pi/setup-tv.sh | sudo sh
-# It asks for your server's address and a setup code (Stratum -> Administration -> TV players -> Add TV).
+# It asks for your server's address and a setup code (Stratum -> Settings -> TVs and tablets -> Add a TV).
 #   sudo sh setup-tv.sh remove      takes it away again
 #   sudo stratum remote   checks the TV remote
 #   sudo stratum update   gets the newest Stratum TV program
@@ -135,10 +135,10 @@ fi
 ask() { printf '%s' "$1" >/dev/tty; read -r REPLY </dev/tty; echo "$REPLY"; }
 SERVER=${1:-}
 CODE=${2:-}
-[ -n "$SERVER" ] || SERVER=$(ask "Stratum server address (e.g. http://192.168.10.120:8088): ")
+[ -n "$SERVER" ] || SERVER=$(ask "Stratum server address (e.g. http://192.168.1.20:8088): ")
 case "$SERVER" in http://*|https://*) ;; *) SERVER="http://$SERVER" ;; esac
 echo "$SERVER" | grep -q ':[0-9][0-9]*$' || SERVER="$SERVER:8088"
-[ -n "$CODE" ] || CODE=$(ask "Setup code from Stratum (Administration -> TV players -> Add TV): ")
+[ -n "$CODE" ] || CODE=$(ask "Setup code from Stratum (Settings -> TVs and tablets -> Add a TV): ")
 
 echo "==> Installing the player, the screen and TV-remote support (a few minutes)"
 apt-get update -q

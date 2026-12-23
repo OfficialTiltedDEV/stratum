@@ -1,66 +1,47 @@
 'use strict';
-/* Stratum display panel: an always-on stats screen for a tablet next to the server. */
+/* Stratum's tablet: a screen next to the server that is always on. The left side is for people (the time, how things are,
+   what needs a look), the right side for the machine. Tap a tile for its details. Uses the building blocks in ui.js. */
 
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const pad = n => String(n).padStart(2, '0');
-function bytes(n) {
-  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; let i = 0; n = +n || 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return [i ? n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) : String(n), u[i]];
-}
-const B = n => bytes(n).join(' ');
-const R = n => { const [v, u] = bytes(n); return `${v}<small>${u}/s</small>`; };
-function uptime(s) {
-  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + m + 'm';
-}
-const lvl = p => p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok';
-const col = (p, base = 'var(--accent)') => p >= 90 ? 'var(--bad)' : p >= 75 ? 'var(--warn)' : base;
-const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z" fill="currentColor" fill-opacity=".25"/><path d="m3 12 9 4.5 9-4.5" stroke-linecap="round"/><path d="m3 16.5 9 4.5 9-4.5" stroke-linecap="round" opacity=".55"/></svg>';
-const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
-
-const TERM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>';
+const html = document.documentElement, ROOT = $('#root');
 const TOKEN_KEY = 'stratum.panel.token', PREF_KEY = 'stratum.panel.prefs';
 // A Stratum TV (Raspberry Pi) opens /panel#tv=TOKEN: keep the token, then hide it from the address bar.
 if (/^#tv=/.test(location.hash)) { localStorage.setItem(TOKEN_KEY, decodeURIComponent(location.hash.slice(4))); history.replaceState(null, '', location.pathname); }
 let token = localStorage.getItem(TOKEN_KEY) || '';
-let prefs = Object.assign({night: 'dim', speak: false}, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
+let prefs = {night: 'dim', speak: false, nowfull: false};
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) {}
 if (typeof prefs.dim === 'boolean') { prefs.night = prefs.dim ? 'dim' : 'off'; delete prefs.dim; }  // older setting
-const FILM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 13h5M2 18h5M17 8h5M17 13h5M17 18h5"/></svg>';
-const savePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
-let mode = '', lastOk = 0, lastData = null, timer = null;
+const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {} };
+let mode = '', DATA = null, lastOk = 0, OFF = false, timer = 0, MORE = null;
+function boot() {}  // ui.js calls this when a sign-in has ended; here only the terminal signs in, and it says so itself
 
-function toast(msg) {
-  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 3000);
+async function call(path, body) {
+  const r = await fetch(path, {cache: 'no-store', method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    headers: {'X-Stratum': '1', 'X-Stratum-Panel': token, ...(body ? {'Content-Type': 'application/json'} : {})}});
+  if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).error || r.statusText, r.status);
+  return r;
 }
 
-// ------------------------------------------------------------------ pairing
+// ------------------------------------------------------- connecting a new tablet
 async function pair() {
-  mode = 'pair';
-  clearTimeout(timer);
-  let code, secret;
-  try {
-    const r = await fetch('api/panel/pair', {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: '{}'});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'pairing failed');
-    ({code, secret} = d);
-  } catch (e) {
-    $('#root').innerHTML = `<div class="pair"><div class="brand">${MARK}STRATUM</div><h1>Can't reach the server</h1><p>${esc(e.message)}</p><p class="small">retrying…</p></div>`;
-    timer = setTimeout(pair, 8000);
-    return;
+  mode = 'pair'; clearTimeout(timer); html.dataset.state = 'off'; $$('dialog[open]').forEach(d => d.close()); $('#nowfull')?.remove(); $('#glow')?.remove(); $('#boot')?.remove();
+  let q;
+  try { q = await (await call('api/panel/pair', {})).json(); } catch (e) {
+    ROOT.innerHTML = `<div class="pr"><span class="appicon">${MARK}</span><h1>${e.status ? 'No code right now' : 'Can’t reach the server'}</h1><p class="foot">${e.status ? esc(e.message) : 'Is it on, and is this tablet on the same Wi-Fi? Trying again…'}</p></div>`;
+    timer = setTimeout(pair, 8000); return;
   }
-  $('#root').innerHTML = `<div class="pair"><div class="brand">${MARK}STRATUM DISPLAY</div>
-    <h1>Pair this screen</h1><div class="code">${code.slice(0, 3)} ${code.slice(3)}</div>
-    <p>On another device, open Stratum and go to <b>Administration → Display panels</b>. Approve the code above.</p>
-    <p class="small">This screen will only be able to show stats. The code expires in 10 minutes.</p></div>`;
+  ROOT.innerHTML = `<div class="pr"><span class="appicon">${MARK}</span><h1>Connect this tablet</h1><div class="pr-c" role="img" aria-label="The code is ${q.code}">${[...q.code].map(c => `<i>${c}</i>`).join('')}</div>
+    <ol><li>Open Stratum on your computer or phone</li><li>Go to Settings, then TVs and tablets</li><li>Press Connect next to this code</li></ol>
+    <p class="foot">This screen can only show how the server is doing. The code works for 10 minutes, then a new one comes.</p></div>`;
+  $$('.pr-c i').forEach((c, i) => anim(c, [{opacity: 0, transform: 'translateY(2.4rem) scale(.8)'}, {opacity: 1, transform: 'none'}], 'bouncy', {delay: i * 55}));
   const started = Date.now();
   const check = async () => {
     if (mode !== 'pair') return;
     try {
-      const d = await (await fetch('api/panel/pair-status?secret=' + encodeURIComponent(secret), {cache: 'no-store'})).json();
-      if (d.status === 'approved' && d.token) { token = d.token; localStorage.setItem(TOKEN_KEY, token); toast('Paired'); return start(); }
+      const d = await (await call('api/panel/pair-status?secret=' + encodeURIComponent(q.secret))).json();
+      if (d.status === 'approved' && d.token) {
+        token = d.token; localStorage.setItem(TOKEN_KEY, token); $('.pr').classList.add('good'); $('.pr h1').textContent = 'Connected';
+        await sleep(1300); return start();
+      }
       if (d.status === 'expired' || Date.now() - started > 600000) return pair();
     } catch (e) {}
     timer = setTimeout(check, 2000);
@@ -68,429 +49,284 @@ async function pair() {
   timer = setTimeout(check, 2000);
 }
 
-// ---------------------------------------------------------------- dashboard
-function skeleton() {
-  mode = 'dash';
-  $('#root').innerHTML = `<div class="dash" id="dash">
-   <header class="top">
-    <div class="brand">${MARK}STRATUM</div>
-    <div class="host"><span class="led" id="led"></span><span id="host">—</span><span class="state" id="state">ONLINE</span><span class="alert-pill" id="alert-pill"></span></div>
-    <div class="meta" id="meta"></div>
-    <div class="grow"></div>
-    <div class="clock"><div class="t" id="time">--:--</div><div class="d" id="date"></div></div>
-    <button class="gear" id="night-btn" aria-label="Movie night">${FILM_ICON}</button>
-    <button class="gear" id="term-btn" aria-label="Terminal">${TERM_ICON}</button>
-    <button class="gear" id="gear" aria-label="Settings">${GEAR}</button>
-   </header>
-   <main class="grid">
-    <section class="tile t-cpu"><h2>Processor<span class="r" id="cpu-model"></span></h2>
-     <div class="gauge"><div class="ring">${ring('cpu')}<div class="c"><b id="cpu-v">–</b><span>CPU</span></div></div>
-      <div class="facts"><div class="fact"><div class="k">load 1 · 5 · 15m</div><div class="v" id="load">–</div></div>
-       <div class="fact"><div class="k">temperature</div><div class="v" id="temp">–</div></div>
-       <div class="fact" id="pwr-f"><div class="k">power</div><div class="v" id="pwr">–</div></div></div></div>
-     <div class="cores" id="cores"></div></section>
-    <section class="tile t-mem"><h2>Memory<span class="r" id="mem-total"></span></h2>
-     <div class="gauge"><div class="ring">${ring('mem')}<div class="c"><b id="mem-v">–</b><span>RAM</span></div></div>
-      <div class="facts"><div class="fact"><div class="k">used</div><div class="v" id="mem-used">–</div></div>
-       <div class="fact"><div class="k">available</div><div class="v" id="mem-free">–</div></div>
-       <div class="fact"><div class="k">swap</div><div class="v" id="swap">–</div></div></div></div></section>
-    <section class="tile t-net"><h2>Network<span class="r" id="ifaces"></span></h2>
-     <div class="rates"><div class="rate down"><div class="k">↓ DOWNLOAD</div><div class="v" id="rx">–</div></div>
-      <div class="rate up"><div class="k">UPLOAD ↑</div><div class="v" id="tx">–</div></div></div>
-     <div class="chart" id="net-chart"></div></section>
-    <section class="tile t-sto"><h2>Storage<span class="r" id="sto-sum"></span></h2><div class="vols" id="vols"></div></section>
-    <section class="tile t-sys"><h2>System</h2>
-     <div class="status"><div class="svc-row"><div class="sub-h">services</div><div id="svcs"></div></div>
-      <div><div class="sub-h">disks &amp; sensors</div><div class="list" id="temps"></div></div></div>
-     <div class="lib" id="lib"></div></section>
-   </main>
-   <footer class="foot"><span id="foot-l"></span><span id="foot-r"></span></footer></div>`;
-  $('#gear').onclick = menu;
-  $('#term-btn').onclick = terminalOverlay;
-  $('#night-btn').onclick = async () => {
-    const on = !(lastData && lastData.movie_night && lastData.movie_night.on);
-    try {
-      const r = await fetch('api/panel/movienight', {method: 'POST', body: JSON.stringify({on, hours: 4}),
-        headers: {'X-Stratum': '1', 'X-Stratum-Panel': token, 'Content-Type': 'application/json'}});
-      if (r.ok) { if (lastData) lastData.movie_night = await r.json(); toast(on ? 'Movie night on for 4 hours' : 'Movie night off'); poll(); }
-    } catch (e) {}
-  };
+// ------------------------------------------------------------------ the screen
+function start() {
+  mode = 'dash'; html.dataset.page = 'dashboard'; html.dataset.state = 'off'; ROOT.innerHTML = '';
+  const b = document.createElement('div'); b.id = 'boot'; b.className = 'pn-boot'; b.innerHTML = `<span class="appicon">${MARK}</span><p class="foot"></p>`;
+  b.style.cssText = 'position:fixed;inset:0'; $('#boot')?.remove(); document.body.append(b);
+  poll();
 }
-function ring(id) {
-  return `<svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="52" stroke-width="10"/>
-    <circle class="val" id="${id}-ring" cx="60" cy="60" r="52" stroke-width="10" stroke-dasharray="326.7" stroke-dashoffset="326.7"/></svg>`;
+const tile = (id, title, body, right = '') => `<section class="card p-${id}" data-more="${id}" tabindex="0" role="button" aria-label="${title}, details"><div class="card-h"><h2>${title}</h2><div class="right cut">${right}</div></div><div class="card-b">${body}</div></section>`;
+let cpuLive, netLive;
+function build() {
+  ROOT.innerHTML = `<div class="pn"><div class="pn-l">
+     <div class="pn-c"><div class="pn-t" id="time" role="timer"><i></i><i></i><b>:</b><i></i><i></i></div><div class="pn-d" id="date"></div></div>
+     <div class="pn-s"><h1><i class="lamp off" id="lamp"></i><span id="say"></span></h1><p id="sub"></p></div>
+     <div class="pn-al" id="alerts" role="status"></div><div class="pn-sp"></div><div id="facts"></div>
+     <div class="pn-b"><button type="button" id="night">${icon('moon')}<span>Movie night</span></button><button type="button" class="ib" id="term" aria-label="Terminal">${icon('terminal')}</button><button type="button" class="ib" id="gear" aria-label="Settings for this tablet">${icon('gear')}</button></div></div>
+   <main class="pn-r">
+    ${tile('cpu', 'Processor', `<div class="p-top"><div class="big"><span id="cpu-n">0</span><small>%</small></div><div class="cores" id="cores" aria-hidden="true"></div><div class="p-f" id="tmp"><div class="big m"><span id="tmp-n">–</span><small>°C</small></div><p class="cap" id="tmp-w"></p></div></div><p class="cap p-cap" id="cpu-c">&nbsp;</p><div class="b-live" id="cpu-live"></div>`, '<span id="cpu-name"></span>')}
+    ${tile('mem', 'Memory', `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42"/><circle class="on" id="mem-ring" cx="50" cy="50" r="42" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="big s"><span id="mem-n">0</span><small>%</small></div></div><p class="cap" id="mem-c">&nbsp;</p>`)}
+    ${tile('net', 'Network', `<div class="b-two"><div><p class="cap"><i class="dot" style="background:var(--s1)"></i>Download</p><div class="big s" id="rx"><span>–</span><small class="u"></small></div></div><div><p class="cap"><i class="dot" style="background:var(--s2)"></i>Upload</p><div class="big s" id="tx"><span>–</span><small class="u"></small></div></div></div><div class="b-live" id="net-live"></div>`, '<span id="peak"></span>')}
+    ${tile('sto', 'Storage', '<div class="pg" id="vols"></div>', '<span class="pg-d" id="vols-d"></span>')}
+    ${tile('pow', 'Power', '<div class="p-top" id="pow"></div><div class="hours" id="hours" aria-hidden="true"></div><div class="scale-l" id="hours-l"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>', '<span id="kwh"></span>')}
+    ${tile('hw', 'Hardware', '<div class="pg" id="hw"></div>', '<span class="pg-d" id="hw-d"></span>')}
+   </main></div>`;
+  $('#cpu-n')._v = $('#mem-n')._v = 0;  // the gauges run up from zero
+  PG.clear(); SEEN = null; tick(true);
+  $('#gear').onclick = settings; $('#term').onclick = terminal; $('#night').onclick = movieNight;
+  cpuLive = live($('#cpu-live'), {colors: ['var(--s1)'], max: 100}); netLive = live($('#net-live'), {colors: ['var(--s1)', 'var(--s2)'], floor: 50000});
+  // One movement: the logo grows out of the way while everything settles into its place.
+  const b = $('#boot'); if (b) { b.style.pointerEvents = 'none'; anim(b, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'scale(1.5)'}], {duration: 420, easing: 'cubic-bezier(.4,0,.6,1)'}, {fill: 'both'}).then(() => b.remove()); }
+  anim($('.pn-l'), [{opacity: 0, transform: 'translateX(-2rem)'}, {opacity: 1, transform: 'none'}], 'smooth', {delay: 160, duration: 800});
+  $$('.pn-r>.card').forEach((c, i) => anim(c, [{opacity: 0, transform: 'scale(.9)'}, {opacity: 1, transform: 'none'}], 'smooth', {delay: 200 + i * 60, duration: 800}));
 }
-function setRing(id, p) {
-  const el = $('#' + id + '-ring'); if (!el) return;
-  el.style.strokeDashoffset = 326.7 * (1 - Math.min(Math.max(p, 0), 100) / 100);
-  el.style.stroke = col(p);
-}
-function chart(series, max, n = 60) {
-  const m = max || Math.max(1, ...series.flatMap(s => s.data));
-  let out = '';
-  series.forEach(s => {
-    const d = s.data.slice(-n); if (!d.length) return;
-    const x = i => ((n - d.length + i) / (n - 1) * 100).toFixed(2), y = v => (40 - Math.min(v / m, 1) * 37).toFixed(2);
-    const pts = d.map((v, i) => `${x(i)},${y(v)}`).join(' ');
-    out += `<polygon points="${x(0)},40 ${pts} 100,40" fill="${s.color}" fill-opacity=".14"/>
-            <polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
-  });
-  return `<svg viewBox="0 0 100 40" preserveAspectRatio="none">${out}</svg>`;
-}
-function cpuTemp(temps) {
-  const t = temps.find(x => /package|x86_pkg|tctl|tdie|cpu/i.test(x.label)) || temps[0];
-  return t ? t.celsius : null;
+document.addEventListener('click', e => { const t = e.target.closest('[data-more]'); if (t && DATA) more(t.dataset.more, t); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('section[data-more]')) { e.preventDefault(); more(e.target.dataset.more, e.target); } });
+
+function say() {
+  const [st, w] = verdict(DATA ? DATA.alerts : [], OFF);
+  html.dataset.state = st; $('#lamp').className = 'lamp ' + st; $('.pn').classList.toggle('lost', OFF);
+  const s = $('#say'); if (s.textContent !== w) { s.textContent = w; anim(s, [{opacity: 0}, {opacity: 1}], {duration: 320, easing: 'ease-out'}); }
+  $('#sub').innerHTML = OFF ? `The figures are from ${hm(lastOk / 1000)}. Trying again…` : `<b>${esc(DATA.host.hostname)}</b> has been up for ${span(DATA.host.uptime_seconds)}.`;
 }
 
 function render(s) {
-  const h = s.host, m = s.memory;
-  $('#host').textContent = h.hostname;
-  $('#meta').innerHTML = `<b>${esc(h.os)}</b><br>up ${uptime(h.uptime_seconds)} · ${esc(h.ips.join(' ') || '')}`;
-  $('#cpu-model').textContent = `${h.cores} cores`;
-  setRing('cpu', s.cpu.percent);
-  $('#cpu-v').innerHTML = `${Math.round(s.cpu.percent)}<small>%</small>`;
-  $('#load').innerHTML = `${s.cpu.load[0].toFixed(2)}<small> ${s.cpu.load[1].toFixed(2)} ${s.cpu.load[2].toFixed(2)}</small>`;
-  const t = cpuTemp(s.temperatures);
-  $('#temp').innerHTML = t == null ? '<small>no sensor</small>' : `<span style="color:${t >= 80 ? 'var(--bad)' : t >= 65 ? 'var(--warn)' : 'inherit'}">${t.toFixed(0)}<small>°C</small></span>`;
-  $('#pwr-f').style.display = s.cpu.power_w == null ? 'none' : '';
-  if (s.cpu.power_w != null) $('#pwr').innerHTML = `${s.cpu.power_w.toFixed(1)}<small> W</small>`;
-  $('#cores').innerHTML = s.cpu.per_core.map(p => `<i><b style="height:${Math.max(p, 2)}%;background:${col(p)}"></b></i>`).join('');
-
-  setRing('mem', m.percent);
-  $('#mem-v').innerHTML = `${Math.round(m.percent)}<small>%</small>`;
-  $('#mem-total').textContent = B(m.total);
-  $('#mem-used').textContent = B(m.used);
-  $('#mem-free').textContent = B(m.available);
-  $('#swap').innerHTML = m.swap_total ? `${B(m.swap_used)} <small>/ ${B(m.swap_total)}</small>` : '<small>off</small>';
-
-  const rx = s.network.reduce((a, n) => a + n.rx_rate, 0), tx = s.network.reduce((a, n) => a + n.tx_rate, 0);
-  $('#rx').innerHTML = R(rx); $('#tx').innerHTML = R(tx);
-  $('#ifaces').textContent = s.network.map(n => n.iface).join(' · ');
-  const peak = Math.max(1, ...s.history.rx, ...s.history.tx);
-  $('#net-chart').innerHTML = chart([{data: s.history.rx, color: 'var(--accent)'}, {data: s.history.tx, color: 'var(--warn)'}], peak) +
-    `<span class="peak">peak ${B(peak)}/s</span>`;
-
-  // storage: shares first (what you use), then physical disks not already covered
-  const vols = s.shares.filter(x => !x.missing).map(x => ({n: x.name, sub: 'share', ...x}));
-  const seen = new Set(vols.map(v => v.total + ':' + v.used));
-  s.disks.forEach(d => { if (!seen.has(d.total + ':' + d.used)) vols.push({n: d.mount, sub: d.device.replace('/dev/', ''), ...d}); });
-  $('#sto-sum').textContent = `${s.disks.length} volume(s)`;
-  // fullest first, so a disk running out of space is always on the first page
-  vols.sort((x, y) => (y.percent >= 85) - (x.percent >= 85));
-  pageList($('#vols'), vols.map(v => `<div class="vol"><div class="row"><span class="n">${esc(v.n)}<small>${esc(v.sub)}</small></span>
-     <span class="p" style="color:${col(v.percent, 'var(--text)')}">${Math.round(v.percent)}%</span></div>
-     <div class="bar"><b style="width:${v.percent}%;background:${col(v.percent)}"></b></div>
-     <div class="s">${B(v.free)} free of ${B(v.total)}</div></div>`), '<div class="none">no volumes</div>', $('#sto-sum'));
-
-  // services: a compact row of pills, problems first
-  $('#svcs').innerHTML = s.services.length ? [...s.services].sort((x, y) => (y.state !== 'active') - (x.state !== 'active')).map(v =>
-    `<span class="svc ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"><span class="led ${v.state === 'active' ? '' : v.state === 'failed' ? 'bad' : 'off'}"></span>${esc(v.name)}${v.state === 'active' ? '' : ' · ' + esc(v.state)}</span>`).join('')
-    : '<span class="none">no services monitored</span>';
-  const raid = s.raid.map(r => `<div class="it"><span class="led ${r.degraded ? 'bad' : ''}"></span><span>${esc(r.name)} ${esc(r.level)}</span><b>${r.degraded ? 'DEGRADED' : 'ok'}</b></div>`).join('');
-  const disks = (s.disk_health || []).map(d => `<div class="it"><span class="led ${d.status === 'fail' ? 'bad' : d.status === 'warn' ? 'warn' : d.status === 'ok' ? '' : 'off'}"></span>
-     <span>${esc(d.model)}</span><b>${d.life_left != null ? d.life_left + '%' : d.status}</b></div>`).join('');
-  const al = s.alerts || [], crit = al.some(a => a.severity === 'crit'), warn = al.some(a => a.severity === 'warn');
-  const pill = $('#alert-pill');
-  pill.textContent = al.length ? `${al.length} ALERT${al.length > 1 ? 'S' : ''}` : '';
-  pill.className = 'alert-pill' + (crit ? ' crit' : warn ? ' warn' : al.length ? ' info' : '');
-  const fanRows = (s.fans || []).filter(f => f.rpm > 0 || (s.fans || []).length <= 3).slice(0, 3).map(f => `<div class="it">
-     <span class="led ${f.rpm > 0 ? '' : 'bad'}"></span><span>${esc(f.label)}</span><b>${f.rpm} rpm</b></div>`).join('');
-  // Problems first, then disks, fans and temperatures. If they don't all fit, show one page at a time.
-  const tempRows = s.temperatures.slice(0, 6).map(x => `<div class="it"><span>${esc(x.label)}</span>
-     <b style="color:${x.celsius >= 80 ? 'var(--bad)' : x.celsius >= 65 ? 'var(--warn)' : 'inherit'}">${x.celsius.toFixed(0)}°C</b></div>`).join('');
-  const split = h => h.split(/(?=<div class="it">)/).filter(x => x.trim());
-  const gpuRows = (s.gpus || []).map(g => `<div class="it"><span class="led ${g.temp >= 85 ? 'bad' : g.temp >= 75 ? 'warn' : ''}"></span>
-     <span>${esc(g.name)}</span><b>${g.temp != null ? g.temp.toFixed(0) + '°C' : '—'} · ${g.power_estimated ? '≈' : ''}${g.power != null ? g.power.toFixed(0) : '—'} W</b></div>`).join('');
-  let rows = [...split(raid), ...split(gpuRows), ...split(disks), ...split(fanRows), ...split(tempRows)];
-  const isBad = r => /led (bad|warn)/.test(r) || /var\(--(bad|warn)\)/.test(r);
-  rows = [...rows.filter(isBad), ...rows.filter(r => !isBad(r))];
-  pageList($('#temps'), rows, '<div class="none">no sensors</div>');
-  // bottom of the System tile: what's playing, or cost / price / devices
-  const kr = c => (c || '').toLowerCase() === 'nok' || (c || '').toLowerCase() === 'sek' ? 'kr' : (c || '');
-  const now = s.now || [], e = s.energy, dv = s.devices;
-  const libEl = $('#lib');
-  if (now.length) {
-    const n = now[0], pct = n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0;
-    libEl.className = 'lib playing';
-    libEl.innerHTML = `<div class="np"><div class="poster"><img src="api/panel/thumb?i=0&t=${encodeURIComponent(n.name)}" alt="" data-hide></div>
-      <div class="np-txt"><div class="k">${n.paused ? 'PAUSED' : 'NOW PLAYING'}${now.length > 1 ? ` · +${now.length - 1} more` : ''}</div>
-      <div class="t">${esc(n.meta && n.meta.title ? n.meta.title : n.name.replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s.\-_]+(?=\S)/, ''))}</div>
-      <div class="s">${esc([n.user, n.device].filter(Boolean).join(' · '))}</div>
-      <div class="bar"><b style="width:${pct}%"></b></div></div></div>`;
-  } else {
-    libEl.className = 'lib';
-    libEl.innerHTML = `<div><b>${e && e.today ? e.today.cost.toFixed(2) : '–'}</b><span>${e ? kr(e.currency) + ' today' : 'cost today'}</span></div>
-      <div><b>${e && e.price_now != null ? e.price_now.toFixed(2) : '–'}</b><span>${e ? kr(e.currency) + '/kWh now' : 'price now'}</span></div>
-      <div><b>${dv ? dv.online : '–'}</b><span>${dv && dv.unknown ? `<span style="color:var(--warn)">${dv.unknown} new</span>` : 'devices online'}</span></div>`;
+  const h = s.host, m = s.memory, seq = s.history.seq || Math.floor(s.time / 2), H = s.history;
+  say(); drawAlerts(things(s.alerts));
+  // processor
+  num($('#cpu-n'), H.cpu.length > 1 ? H.cpu[H.cpu.length - 2] : s.cpu.percent);  // the value the graph is drawing
+  $('#cpu-name').textContent = shortCpu(h.cpu_model);
+  const cores = $('#cores'); if (cores.children.length !== s.cpu.per_core.length) cores.innerHTML = '<span><i></i></span>'.repeat(s.cpu.per_core.length);
+  s.cpu.per_core.forEach((p, i) => { const c = cores.children[i]; c.firstChild.style.transform = `scaleY(${Math.max(p, 4) / 100})`; c.className = p >= 92 ? 'hot' : ''; });
+  cores.hidden = s.cpu.per_core.length > 16;
+  $('#cpu-c').textContent = `${plural(s.cpu.per_core.length, 'thread')}, load ${s.cpu.load[0].toFixed(1)}${s.cpu.power_w != null ? `, using ${Math.round(s.cpu.power_w)} W` : ''}`;
+  const T = s.temperatures, t = T.find(x => /package|pkg|tctl|tdie/i.test(x.label)) || T[0];
+  $('#tmp').hidden = !t; if (t) { num($('#tmp-n'), t.celsius); $('#tmp-w').textContent = tempWord(t.celsius); $('#tmp').className = 'p-f ' + heat(t.celsius); }
+  cpuLive.set([H.cpu], seq);
+  // memory, network
+  num($('#mem-n'), m.percent); $('#mem-ring').style.strokeDashoffset = RING * (1 - m.percent / 100); $('#mem-ring').setAttribute('class', 'on ' + lvl(m.percent));
+  $('#mem-c').textContent = `${bytes(m.used)} of ${round(bytes(m.total))}`.replace(/ (\wB) of (\S+ \1)/, ' of $2');
+  speed($('#rx'), s.network.reduce((a, n) => a + n.rx_rate, 0)); speed($('#tx'), s.network.reduce((a, n) => a + n.tx_rate, 0));
+  $('#peak').textContent = `Peak ${rate(Math.max(...H.rx, ...H.tx, 0))}`;
+  netLive.set([H.rx, H.tx], seq);
+  // storage: a full disk first
+  const vols = volumes(s).map((v, i) => [v.missing ? 0 : v.percent >= 85 ? 1 : 2, i, v]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  pages($('#vols'), vols.map(v => `<div class="vol" data-key="${esc(v.key)}"><div class="row between"><b class="cut">${v.names.map(esc).join(' and ')}</b>${v.missing ? '<span class="bad nowrap">Folder missing</span>' : `<span class="dim nowrap">${bytes(v.free)} free</span>`}</div>${meter(v.missing ? 0 : v.percent)}</div>`), $('#vols-d'), '<p class="cap">No disks yet</p>');
+  pages($('#hw'), hardware(s).map(r => r.h), $('#hw-d'), '<p class="cap">This computer reports no sensors.</p>'); spin($('#hw'));
+  // power and cost
+  const e = s.energy; $('.p-pow').hidden = !e; $('.p-hw').style.gridColumn = e ? '' : '1/-1';
+  if (e) {
+    const b = hours(e), c = kr(e.currency), price = e.price_now != null ? e.price_now.toFixed(2) : '–';
+    morph($('#pow'), [[Math.round(e.watts), 'W', e.measured ? 'Right now' : 'About, now'], [e.today ? e.today.cost.toFixed(e.today.cost < 100 ? 2 : 0) : '–', c, 'Today'], ...(b ? [] : [[price, c, 'Per kWh'], [e.month ? e.month.cost.toFixed(0) : '–', c, 'This month']])]
+      .map(([v, u, l]) => `<div><div class="big">${v}<small>${u}</small></div><p class="cap">${l}</p></div>`).join(''));
+    morph($('#hours'), b); $('#hours-l').hidden = !b; $('#kwh').textContent = b ? `${price} ${c} per kWh` : '';
   }
-  const mn = s.movie_night && s.movie_night.on;
-  $('#night-btn').classList.toggle('on', !!mn);
-  nowFull(now);
-  speakNew(s.alerts || []);
-  ambient(s);
-  document.body.classList.toggle('alert-crit', crit);
-  document.body.classList.toggle('alert-warn', !crit && warn);
-  const top = al[0];
-  $('#foot-l').innerHTML = top ? `<span class="warnline ${top.severity}"><b>${top.severity === 'crit' ? 'CRITICAL' : top.severity === 'warn' ? 'WARNING' : 'NOTICE'}</b>
-      ⚠ ${esc(top.title)}${al.length > 1 ? ` <i>+${al.length - 1} more</i>` : ''}</span>`
-    : esc(`${h.cpu_model} · ${h.arch} · kernel ${h.kernel}`);
-  $('#foot-r').textContent = `stratum v${s.version} · updated ${new Date().toLocaleTimeString([], {hour12: false})}`;
+  // what is playing, or a few quiet facts
+  const now = s.now || [], up = s.services.filter(v => v.state === 'active').length, down = s.services.filter(v => !['active', 'unknown'].includes(v.state)), dv = s.devices, u = s.updates || {};
+  morph($('#facts'), now.length ? playing(now) : `<dl class="pn-q">${[
+    s.services.length && ['Services', down.length ? `<span class="warn">${esc(down[0].name)} ${down[0].state === 'failed' ? 'has failed' : 'is stopped'}</span>` : `${up} running`],
+    dv && ['Devices at home', dv.unknown ? `${dv.online} online, <span class="info">${dv.unknown} new</span>` : `${dv.online} online`],
+    u.pending != null && ['Updates', u.reboot_required ? 'Restart needed' : u.pending ? `${u.pending} ready` : 'Up to date']].filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`);
+  pictures($('#facts'));
+  const N = s.movie_night || {}, nb = $('#night'); nb.classList.toggle('primary', !!N.on); nb.setAttribute('aria-pressed', !!N.on); $('span:last-child', nb).textContent = N.on ? `Until ${hm(N.until)}` : 'Movie night';
+  nowFull(now); speakNew(s.alerts); ambient();
+  fit();
+  if (MORE) { const b = $('.p-more', MORE.d); if (b) { morph(b, DETAIL[MORE.kind](s)); spin(b); } }
+}
+function fit() {
+  const p = $('.pn'), L = $('.pn-l'), all = [$('.pn-b'), ...$$('.pn-r>.card')], end = p.offsetTop + p.offsetHeight + 2;
+  const over = () => L.scrollHeight > L.clientHeight + 2 || all.some(e => e.offsetTop + e.offsetHeight > end);
+  const steps = ['s0', 's1', 's2', 's3', 's4', 's5']; p.classList.remove(...steps); for (const s of steps) if (over()) p.classList.add(s); else break;
+}
+let SEEN = null;
+function drawAlerts(l) {
+  const box = $('#alerts'), show = l.slice(0, l.length > 3 ? 2 : 3), was = SEEN; SEEN = new Set(l.map(a => a.key + a.severity));
+  const cut = a => { const i = a.title.indexOf(': '); return i > 0 ? [a.title.slice(0, i), `${a.title.slice(i + 2)}. ${a.message || ''}`] : [a.title, a.message || '']; };
+  morph(box, show.map((a, i) => `<button type="button" class="pn-a ${a.severity} ${i ? 'line' : ''}" data-key="${esc(a.key || a.title)}" data-more="alerts">${icon(a.severity === 'info' ? (/^device:/.test(a.key) ? 'wifi' : 'bell') : 'alert')}<b>${esc(cut(a)[0])}</b><small>${esc(cut(a)[1])}</small></button>`).join('')
+    + (l.length > show.length ? `<button type="button" class="pn-a more" data-key="more" data-more="alerts"><b>and ${l.length - show.length} more</b></button>` : ''));
+  if (was) l.forEach(a => { if (!was.has(a.key + a.severity)) { const c = $$('.pn-a', box).find(x => x.dataset.key === (a.key || a.title)); if (c) anim(c, [{opacity: 0, transform: 'scale(.7)'}, {opacity: 1, transform: 'none'}], 'bouncy'); } });
 }
 
 function setOnline(ok) {
-  const dash = $('#dash'); if (!dash) return;
-  dash.classList.toggle('offline', !ok);
-  $('#led').className = 'led' + (ok ? '' : ' bad');
-  $('#state').className = 'state' + (ok ? '' : ' bad');
-  $('#state').textContent = ok ? 'ONLINE' : `OFFLINE · last seen ${lastOk ? new Date(lastOk).toLocaleTimeString([], {hour12: false}) : 'never'}`;
+  if (!$('.pn')) { const p = $('#boot .foot'); if (p) p.textContent = ok ? '' : 'Can’t reach the server. Trying again…'; return; }
+  if (OFF !== !ok) { OFF = !ok; say(); }
 }
-
 async function poll() {
-  clearTimeout(timer);
+  clearTimeout(timer); if (mode !== 'dash') return;
+  let d;
+  try { d = await (await call('api/panel')).json(); } catch (e) {
+    if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); token = ''; DATA = null; return pair(); }
+    setOnline(false); timer = setTimeout(poll, 4000); return;
+  }
   if (mode !== 'dash') return;
-  try {
-    const r = await fetch('api/panel', {headers: {'X-Stratum-Panel': token}, cache: 'no-store'});
-    if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); token = ''; return pair(); }
-    if (!r.ok) throw new Error(r.status);
-    lastData = await r.json(); lastOk = Date.now();
-    render(lastData); setOnline(true);
-    timer = setTimeout(poll, 2000);
-  } catch (e) {
-    setOnline(false);
-    timer = setTimeout(poll, 5000);
-  }
-}
-function start() { skeleton(); poll(); }
-
-// ------------------------------------------------- clock, dimming, burn-in, wake lock
-// Thumbnails that fail to load are hidden (inline handlers are blocked by the page's security policy).
-document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && 'hide' in e.target.dataset) e.target.remove(); }, true);
-
-// ------------------------------------------------- lists that page when they don't fit
-// A list gets the rows that fit in its box; extra rows are shown on the next page every 6 seconds.
-const pages = new WeakMap();
-function pageList(el, rows, empty, labelEl) {
-  if (!el) return;
-  if (!rows.length) { el.innerHTML = empty; return; }
-  el.innerHTML = rows[0];
-  const rowH = (el.firstElementChild && el.firstElementChild.getBoundingClientRect().height) || 20;
-  const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
-  const cols = (getComputedStyle(el).gridTemplateColumns || 'x').split(' ').length;
-  const fit = Math.max(1, Math.floor((el.clientHeight + gap) / (rowH + gap))) * cols;
-  const n = Math.ceil(rows.length / fit);
-  const st = pages.get(el) || {page: 0, at: Date.now()};
-  if (Date.now() - st.at > 6000) { st.page++; st.at = Date.now(); }
-  st.page %= n;
-  pages.set(el, st);
-  el.innerHTML = rows.slice(st.page * fit, st.page * fit + fit).join('');
-  const label = labelEl || (el.previousElementSibling && el.previousElementSibling.classList.contains('sub-h') ? el.previousElementSibling : el);
-  if (n > 1) label.setAttribute('data-page', `${st.page + 1}/${n}`); else label.removeAttribute('data-page');
+  if (DATA && DATA.version !== d.version && !$('dialog[open]')) return location.reload();  // the server was updated: this page too
+  DATA = d; lastOk = Date.now(); OFF = OFF && !$('.pn');
+  if (!$('.pn')) build();
+  try { setOnline(true); render(d); } catch (e) { console.error(e); }
+  timer = setTimeout(poll, 2000);
 }
 
-// ----------------------------------------------------- full-screen now playing
-// When something starts playing anywhere (Stratum, VLC on the network drive, the TV's media player),
-// the tablet can show it big: poster, title, device, progress and when it ends. Off unless turned on in the menu.
-let nowSnooze = 0, nowKey = '';
+// ---------------------------------------------------------------- details of a tile
+const X = `<button type="button" class="ib p-x" data-close aria-label="Close">${icon('x')}</button>`;
+function more(kind, from) {
+  if (MORE || !DETAIL[kind]) return;
+  MORE = {kind, d: modal(`<h2>${kind === 'alerts' && DATA.alerts.every(a => a.severity === 'info') ? 'Good to know' : TITLE[kind]}</h2>${X}<div class="p-more">${DETAIL[kind](DATA)}</div>`, {from, onClose: () => { MORE = null; }})}; spin(MORE.d);
+}
+
+// ------------------------------------------------------------------- what is playing
+// Pictures need this tablet's key, so they are fetched with it and kept while the same thing is playing.
+const PIC = {key: '', url: '', at: 0};
+const nowKey = n => n.name + '|' + (n.device || '');
+const nowTitle = n => { const m = n.meta || {}; return m.title ? m.title + (m.episode && n.kind !== 'audio' ? `, ${m.episode}` : '') : trackTitle(n.name); };
+const nowWhere = n => `${n.paused ? 'Paused' : n.kind === 'audio' ? 'Listening' : 'Watching'} on ${n.device || 'a device'}`;
+async function fetchPic(n) {
+  const k = nowKey(n); if (PIC.key === k && (PIC.url || Date.now() - PIC.at < 45000)) return;
+  if (PIC.key !== k && PIC.url) { URL.revokeObjectURL(PIC.url); PIC.url = ''; }
+  PIC.key = k; PIC.at = Date.now();
+  try { const b = await (await call('api/panel/thumb?i=0')).blob(); if (PIC.key === k) { PIC.url = URL.createObjectURL(b); pictures($('#facts')); pictures($('#nowfull')); } } catch (e) {}
+}
+function pictures(box) { if (box && PIC.url) $$('img[data-now]', box).forEach(i => { if (i.dataset.now === PIC.key && i.src !== PIC.url) i.src = PIC.url; }); }
+function playing(now) {
+  const n = now[0]; fetchPic(n);
+  return `<div class="now-c" data-key="now"><div class="pic ${n.kind === 'audio' ? 'sq' : ''}" data-key="${esc(nowKey(n))}" data-live>${icon(n.kind === 'audio' ? 'audio' : 'film')}<img data-now="${esc(nowKey(n))}" alt=""></div>
+    <div class="grow"><p class="cap">${esc(nowWhere(n))}</p><b>${esc(nowTitle(n))}</b>${now.length > 1 ? `<p class="cap">and ${now.length - 1} more</p>` : n.user ? `<p class="cap cut">${esc(n.user)}</p>` : ''}
+    ${n.dur ? `<div class="row"><div class="meter thin grow"><i style="width:${Math.min(n.pos / n.dur * 100, 100).toFixed(1)}%"></i></div><span class="cap num">${n.paused ? 'Paused' : `until ${hm(Date.now() / 1000 + n.dur - n.pos)}`}</span></div>` : ''}</div></div>`;
+}
+// When something starts playing anywhere, the tablet can show it big. Off unless it is turned on.
+let nowSnooze = 0;
 function nowFull(now) {
-  let el = $('#nowfull');
-  const n = now && now[0];
-  if (!n || prefs.nowfull !== true || Date.now() < nowSnooze) { if (el) el.remove(); nowKey = ''; return; }
-  const m = n.meta || {}, title = m.title || n.name.replace(/\.[^.]+$/, '');
-  const key = n.name + '|' + (n.device || '');
-  if (!el || key !== nowKey) {
-    nowKey = key;
-    if (!el) { el = document.createElement('div'); el.id = 'nowfull'; el.className = 'nowfull'; document.body.appendChild(el);
-      el.onclick = () => { nowSnooze = Date.now() + 10 * 60000; el.remove(); nowKey = ''; }; }
-    const poster = `api/panel/thumb?i=0&k=${encodeURIComponent(key)}`;
-    el.innerHTML = `<div class="nf-bg" style="background-image:url('${poster}')"></div>
-      <div class="nf-inner"><div class="nf-poster"><img src="${poster}" alt="" data-hide></div>
-       <div class="nf-text"><div class="nf-k"><span class="nf-dot"></span><span id="nf-state">NOW PLAYING</span> · ${esc(n.device || '')}</div>
-        <div class="nf-title">${esc(title)}${m.year ? ` <span>${m.year}</span>` : ''}</div>
-        <div class="nf-meta">${[m.episode, m.rating ? '★ ' + m.rating : '', n.kind === 'audio' ? 'music' : ''].filter(Boolean).map(esc).join(' · ')}</div>
-        ${m.overview ? `<p class="nf-overview">${esc(m.overview)}</p>` : ''}
-        <div class="nf-bar"><b id="nf-bar"></b></div><div class="nf-time" id="nf-time"></div></div></div>
-      <div class="nf-foot"><span id="nf-clock"></span><span>tap to show the server stats</span></div>`;
+  const n = now && now[0]; let el = $('#nowfull');
+  if (!n || !prefs.nowfull || Date.now() < nowSnooze) { if (el && !el.out) { el.out = true; anim(el, [{opacity: 1}, {opacity: 0}], {duration: 300, easing: 'ease-in'}, {fill: 'both'}).then(() => el.remove()); } return; }
+  const m = n.meta || {}, k = nowKey(n);
+  if (!el || el.dataset.k !== k) {
+    if (el) el.remove();
+    el = document.createElement('div'); el.id = 'nowfull'; el.dataset.k = k; el.tabIndex = 0;
+    el.innerHTML = `<img class="nf-b" data-now="${esc(k)}" alt=""><div class="pic ${n.kind === 'audio' ? 'sq' : ''}">${icon(n.kind === 'audio' ? 'audio' : 'film')}<img data-now="${esc(k)}" alt=""></div>
+      <div class="nf-t"><p class="nf-w"></p><h1>${esc(nowTitle(n))}</h1><p class="nf-m">${[m.year, m.rating ? `${m.rating} of 10` : '', n.user].filter(Boolean).map(esc).join(', ')}</p>${m.overview ? `<p class="nf-o">${esc(m.overview)}</p>` : ''}<div class="nf-p"><i></i></div><div class="nf-c"><span></span><span></span></div></div>
+      <time></time><p class="nf-h">Tap to see the server</p>`;
+    el.onclick = () => { nowSnooze = Date.now() + 10 * 60000; nowFull(null); };
+    document.body.append(el); pictures(el); fetchPic(n);
+    anim(el, [{opacity: 0}, {opacity: 1}], {duration: 500, easing: 'ease-out'}); anim($('.pic', el), [{transform: 'scale(.86)'}, {transform: 'none'}], 'smooth', {duration: 900});
   }
-  const pct = n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0;
-  const d = new Date(), endsAt = n.dur ? new Date(Date.now() + Math.max(n.dur - n.pos, 0) * 1000) : null;
-  const hm = t => `${pad(t.getHours())}:${pad(t.getMinutes())}`;
-  const clk = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60; return (h ? h + ':' + pad(mm) : mm) + ':' + pad(ss); };
-  $('#nf-bar').style.width = pct + '%';
-  $('#nf-state').textContent = n.paused ? 'PAUSED' : 'NOW PLAYING';
-  $('#nf-time').textContent = n.dur ? `${clk(n.pos)} / ${clk(n.dur)}${n.paused || !endsAt ? '' : ' · ends at ' + hm(endsAt)}` : '';
-  $('#nf-clock').textContent = hm(d);
-  el.classList.toggle('paused', !!n.paused);
+  $('.nf-w', el).textContent = nowWhere(n); $('.nf-p i', el).style.width = (n.dur ? Math.min(n.pos / n.dur * 100, 100) : 0) + '%';
+  const c = $$('.nf-c span', el); c[0].textContent = n.dur ? clock(n.pos) : ''; c[1].textContent = !n.dur ? '' : n.paused ? clock(n.dur) : `Ends at ${hm(Date.now() / 1000 + n.dur - n.pos)}`; $('time', el).textContent = hm(new Date());
+}
+async function movieNight() {
+  const on = !(DATA && DATA.movie_night && DATA.movie_night.on), b = $('#night');
+  try { const r = await (await call('api/panel/movienight', {on, hours: 4})).json(); DATA.movie_night = r; b.classList.toggle('primary', !!r.on); toast(r.on ? 'Movie night is on for 4 hours. Only serious alerts reach your phone.' : 'Movie night is off'); poll(); }
+  catch (e) { toast(e.status ? said(e) : 'Can’t reach the server. Try again in a moment.', true); }
 }
 
-// ------------------------------------------------------------ spoken alerts
-let spokenKeys = null;
-function speakNew(alerts) {
-  const keys = new Set(alerts.map(a => a.title));
-  if (spokenKeys && prefs.speak && 'speechSynthesis' in window) {
-    const night = isNight();
-    alerts.filter(a => !spokenKeys.has(a.title) && (!night || a.severity === 'crit')).forEach(a => {
-      const u = new SpeechSynthesisUtterance(`Server alert. ${a.title}`);
-      u.rate = 0.95; speechSynthesis.speak(u);
-    });
-  }
-  spokenKeys = keys;
+// ---------------------------------------------------------- spoken alerts, status light
+let SPOKEN = null;
+function speakNew(l) {
+  const keys = new Set(l.map(a => a.title));
+  if (SPOKEN && prefs.speak && 'speechSynthesis' in window) l.filter(a => !SPOKEN.has(a.title) && (!isNight() || a.severity === 'crit')).forEach(a => { const u = new SpeechSynthesisUtterance(`Message from the server. ${a.title}`); u.lang = 'en'; u.rate = .95; speechSynthesis.speak(u); });
+  SPOKEN = keys;
 }
-
-// ------------------------------------------------------------- status light
-// At night (or on request) the whole screen becomes a soft glow: green = fine, amber = warning, red = problem.
-let lightForced = false, lightSnoozeUntil = 0;
+// At night (or when asked) the whole screen becomes a soft light: green is fine, yellow needs a look, red is a problem.
+let lightForced = false, lightSnooze = 0;
 const isNight = () => { const h = new Date().getHours(); return h >= 23 || h < 7; };
-function ambient(s) {
+function ambient() {
   let el = $('#glow');
-  const want = lastOk && (lightForced || (prefs.night === 'light' && isNight())) && Date.now() > lightSnoozeUntil;
-  if (!want) { if (el) el.remove(); return; }
-  if (!el) {
-    el = document.createElement('div'); el.id = 'glow';
-    el.onclick = () => { lightForced = false; lightSnoozeUntil = Date.now() + 120000; el.remove(); };
-    document.body.appendChild(el);
+  if (!(mode === 'dash' && lastOk && (lightForced || (prefs.night === 'light' && isNight())) && Date.now() > lightSnooze)) { if (el && !el.out) { el.out = true; anim(el, [{opacity: 1}, {opacity: 0}], {duration: 500, easing: 'ease-in'}, {fill: 'both'}).then(() => el.remove()); } return; }
+  if (!el || el.out) {
+    if (el) el.remove();
+    el = document.createElement('div'); el.id = 'glow'; el.innerHTML = '<time></time><b></b><small>Tap to see the server</small>';
+    el.onclick = () => { lightForced = false; lightSnooze = Date.now() + 120000; ambient(); }; document.body.append(el); anim(el, [{opacity: 0}, {opacity: 1}], {duration: 1200, easing: 'ease-out'});
   }
-  const al = (s && s.alerts) || [], offline = Date.now() - lastOk > 15000;
-  const level = offline || al.some(a => a.severity === 'crit') ? 'bad' : al.some(a => a.severity === 'warn') ? 'warn' : 'ok';
-  const d = new Date();
-  el.className = 'glow ' + level;
-  el.innerHTML = `<div class="g-time">${pad(d.getHours())}:${pad(d.getMinutes())}</div>
-    <div class="g-msg">${offline ? 'Server offline' : level === 'ok' ? 'All good' : esc(al[0].title)}</div>
-    <div class="g-hint">tap to show stats</div>`;
+  const l = DATA ? things(DATA.alerts) : [], off = Date.now() - lastOk > 15000, bad = off || l.some(a => a.severity === 'crit'), warn = l.some(a => a.severity === 'warn');
+  el.className = bad ? 'bad' : warn ? 'warn' : ''; $('time', el).textContent = hm(new Date()); $('b', el).textContent = off ? 'Can’t reach the server' : bad || warn ? l[0].title : 'Everything is running well';
 }
 
-function tick() {
-  const d = new Date();
-  if ($('#time')) {
-    $('#time').textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    $('#date').textContent = d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
-  }
-  const night = d.getHours() >= 23 || d.getHours() < 7;
-  if ($('#dim')) $('#dim').style.opacity = prefs.night === 'dim' && night ? '.6' : '0';
-  if (mode === 'dash') ambient(lastData);
+// ---------------------------------------------- the clock, dimming at night, caring for the screen
+let DAY = '';
+function tick(first) {
+  const d = new Date(), t = pad(d.getHours()) + pad(d.getMinutes());
+  roll($$('#time i'), t, first);
+  const day = d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'}), de = $('#date'); if (de && (day !== DAY || !de.textContent)) de.textContent = DAY = day;
+  $('#dim').style.opacity = prefs.night === 'dim' && isNight() ? '.6' : '0';
+  if (mode === 'dash') ambient();
 }
 setInterval(tick, 1000);
-// move everything a few pixels every 3 minutes so nothing sits in one spot for days
-setInterval(() => {
-  const x = Math.round(Math.random() * 8 - 4), y = Math.round(Math.random() * 8 - 4);
-  $('#root').style.transform = `translate(${x}px,${y}px)`;
-}, 180000);
-
+// Everything moves a few dots every three minutes, so nothing burns into the screen.
+setInterval(() => { ROOT.style.transform = `translate(${Math.round(Math.random() * 8 - 4)}px,${Math.round(Math.random() * 8 - 4)}px)`; }, 180000);
 let wake = null;
 async function keepAwake() {
   if (!('wakeLock' in navigator)) return false;
-  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); return true; }
-  catch (e) { return false; }
+  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); return true; } catch (e) { return false; }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { keepAwake(); if (mode === 'dash') poll(); } });
-document.addEventListener('click', () => { if (!wake) keepAwake(); }, {once: true});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (prefs.awake !== false) keepAwake(); if (mode === 'dash') poll(); } });
+document.addEventListener('click', () => { if (!wake && prefs.awake !== false) keepAwake(); }, {once: true});
 
-function menu() {
-  const box = document.createElement('div');
-  box.className = 'menu';
-  const fsOK = document.fullscreenEnabled || document.webkitFullscreenEnabled;
-  const awake = !!wake, canWake = 'wakeLock' in navigator;
-  box.innerHTML = `<div class="box"><h3>Display settings</h3>
-    ${fsOK ? `<button data-a="fs">Full screen <span>⤢</span></button>` : ''}
-    <button data-a="night">At night (23–07) <span>${{dim: 'dim the screen', light: 'status light', off: 'normal'}[prefs.night]}</span></button>
-    <button data-a="light">Show status light now <span>tap it to come back</span></button>
-    <button data-a="speak">Speak new alerts <span>${prefs.speak ? 'ON' : 'OFF'}</span></button>
-    <button data-a="theme">Theme <span>${window.StratumThemes ? esc((StratumThemes.deviceOnly() ? '' : 'same as all devices: ') + ((StratumThemes.list.find(t => t.id === StratumThemes.get()) || {}).name || '')) : ''}</span></button>
-    <button data-a="nowfull">Show what's playing full screen <span>${prefs.nowfull === true ? 'ON' : 'OFF'}</span></button>
-    <button data-a="wake">Keep screen on <span>${awake ? 'ON' : canWake ? 'tap to enable' : 'not available'}</span></button>
-    ${canWake ? '' : `<div class="note">This browser can't keep the screen on for a plain http address. On the tablet, set
-      <b>Settings → Display → Screen timeout</b> to the longest value, or on Android turn on
-      <b>Developer options → Stay awake</b> (while charging).</div>`}
-    <button data-a="unpair" class="danger">Unpair this screen</button>
-    <button data-a="close" class="primary">Close</button></div>`;
-  box.onclick = async e => {
-    const a = e.target.closest('[data-a]')?.dataset.a;
-    if (e.target === box || a === 'close') return box.remove();
-    if (a === 'fs') { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); box.remove(); }
-    if (a === 'night') { prefs.night = {dim: 'light', light: 'off', off: 'dim'}[prefs.night]; savePrefs(); tick(); box.remove(); menu(); }
-    if (a === 'light') { lightForced = true; lightSnoozeUntil = 0; box.remove(); ambient(lastData); }
-    if (a === 'theme' && window.StratumThemes) {
-      // cycle: same as all devices -> each theme for this tablet only -> back to same as all devices
-      const T = StratumThemes, ids = T.list.map(t => t.id);
-      if (!T.deviceOnly()) T.setDevice(ids[0]);
-      else { const i = ids.indexOf(T.get()); T.setDevice(i + 1 < ids.length ? ids[i + 1] : ''); }
-      box.remove(); menu(); return;
-    }
-    if (a === 'nowfull') { prefs.nowfull = prefs.nowfull !== true; savePrefs(); nowSnooze = 0; box.remove(); menu(); if (lastData) nowFull(lastData.now); }
-    if (a === 'speak') {
-      prefs.speak = !prefs.speak; savePrefs();
-      if (prefs.speak && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('Alerts will be spoken.'));
-      box.remove(); menu();
-    }
-    if (a === 'wake') { toast(await keepAwake() ? 'Screen will stay on' : 'Not available in this browser'); box.remove(); }
-    if (a === 'unpair' && confirm('Unpair this screen? You will need to approve a new code to use it again.')) {
-      localStorage.removeItem(TOKEN_KEY); token = ''; box.remove(); pair();
-    }
-  };
-  document.body.appendChild(box);
+// ----------------------------------------------------------------- settings
+function settings() {
+  const T = window.StratumThemes, fsOK = document.fullscreenEnabled || document.webkitFullscreenEnabled, full = document.fullscreenElement || document.webkitFullscreenElement, can = 'wakeLock' in navigator;
+  const look = () => { const n = (T.list.find(t => t.id === T.get()) || {}).name || ''; return T.deviceOnly() ? `${n}, only here` : `${n}, the same as all devices`; };
+  const d = modal(`<h2>This tablet</h2>${X}<div class="p-set">
+    ${fsOK ? `<div class="p-row"><span><b>Full screen</b></span><button type="button" class="sm" data-a="fs">${full ? 'Leave' : 'Turn on'}</button></div>` : ''}
+    <div class="p-row"><span><b>Look</b><small>${esc(look())}</small></span><button type="button" class="sm" data-a="look">Change…</button></div>
+    <div class="p-row"><span><b>At night</b><small>From 23 to 7</small></span>${seg('night', [['dim', 'Dimmed'], ['light', 'Status light'], ['off', 'As by day']], prefs.night, 'At night')}</div>
+    <div class="p-row"><span><b>Status light</b><small>The whole screen glows green, yellow or red.</small></span><button type="button" class="sm" data-a="light">Show now</button></div>
+    ${toggle('speak', 'Say new alerts out loud', prefs.speak, 'At night only the serious ones.')}
+    ${toggle('nowfull', 'Show what’s playing on the whole screen', prefs.nowfull)}
+    ${toggle('awake', 'Keep the screen on', can && prefs.awake !== false, can ? '' : 'This browser can’t do it here. In the tablet’s own settings, choose the longest time under Display, Screen timeout.', can ? '' : 'disabled')}
+    <div class="p-row"><span><b>Stratum ${esc(DATA ? DATA.version : '')}</b></span><button type="button" class="sm soft-red" data-a="bye">Disconnect…</button></div></div>`, {from: $('#gear')});
+  segs(d, v => { prefs.night = v; savePrefs(); lightSnooze = 0; tick(); });
+  d.addEventListener('change', async e => {
+    const n = e.target.name, on = e.target.checked; if (!n) return; prefs[n] = on; savePrefs();
+    if (n === 'speak' && on && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('New alerts will be read out loud.'));
+    if (n === 'nowfull') nowSnooze = 0;
+    if (n === 'awake') { if (on) toast(await keepAwake() ? 'The screen stays on' : 'This browser doesn’t allow it', !wake); else if (wake) wake.release(); }
+  });
+  d.addEventListener('click', async e => {
+    const a = (e.target.closest('[data-a]') || {dataset: {}}).dataset.a; if (!a) return;
+    if (a === 'fs') { d.done(); if (full) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (html.requestFullscreen || html.webkitRequestFullscreen).call(html); }
+    if (a === 'light') { d.done(); lightForced = true; lightSnooze = 0; ambient(); }
+    if (a === 'look') { d.done(); looks(); }
+    if (a === 'bye') { d.done(); if (await sure('Disconnect this tablet?', 'It forgets the server. To use it again you connect it with a new code.', 'Disconnect')) { localStorage.removeItem(TOKEN_KEY); token = ''; DATA = null; pair(); } }
+  });
 }
+function looks() {
+  const T = window.StratumThemes, sw = t => `<span class="p-sw">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>`, name = id => (T.list.find(t => t.id === id) || {}).name || id;
+  const d = modal(`<h2>Look</h2>${X}<div id="p-looks"></div>`);
+  const draw = () => morph($('#p-looks', d), `<div class="opts" role="radiogroup" aria-label="Look">${[['', 'The same as all devices', `Now ${name(T.server())}`, T.list.find(t => t.id === T.server())], ...T.list.map(t => [t.id, t.name, t.about, t])].map(([v, t, n, th]) =>
+    `<button type="button" class="clear opt" role="radio" data-key="${v || 'all'}" aria-checked="${v ? T.deviceOnly() && T.get() === v : !T.deviceOnly()}" data-v="${v}">${sw(th)}<span class="grow"><b>${esc(t)}</b><small>${esc(n)}</small></span>${icon('check')}</button>`).join('')}</div>`);
+  draw(); d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { T.setDevice(b.dataset.v); draw(); } });
+}
+if (window.StratumThemes) StratumThemes.onChange(() => { $('meta[name=theme-color]').content = getComputedStyle(html).backgroundColor; PG.clear(); if (DATA && $('.pn')) requestAnimationFrame(() => render(DATA)); });
 
-// ---------------------------------------------------------------- terminal
-// The pairing key only shows stats. The terminal needs a Stratum admin sign-in every time it is
-// opened on the tablet, and signs out again when it is closed.
-async function terminalOverlay() {
-  const box = document.createElement('div');
-  box.className = 'menu term-overlay';
-  document.body.appendChild(box);
-  let session = null, signedInHere = false;
-  const close = async () => {
-    if (session) session.close();
-    if (signedInHere) { try { await fetch('api/logout', {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: '{}'}); } catch (e) {} }
-    box.remove();
-  };
-  const api = async (url, body) => {
-    const r = await fetch(url, {method: 'POST', headers: {'X-Stratum': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || 'failed');
-    return d;
-  };
-  const signIn = () => {
-    box.innerHTML = `<form class="box" id="t-login"><h3>Terminal</h3>
-      <div class="note">Sign in with a Stratum <b>admin</b> account. You'll be signed out again when you close the terminal.</div>
-      <input name="u" placeholder="Stratum username" autocomplete="username" autocapitalize="off" required>
-      <input name="p" type="password" placeholder="Password" autocomplete="current-password" required>
-      <div class="note" id="t-err" style="color:var(--bad)"></div>
-      <button class="primary" type="submit">Sign in</button><button type="button" data-x>Cancel</button></form>`;
-    box.querySelector('[data-x]').onclick = close;
-    box.querySelector('#t-login').onsubmit = async e => {
-      e.preventDefault(); const f = new FormData(e.target);
-      try {
-        const d = await api('api/login', {username: f.get('u'), password: f.get('p')});
-        signedInHere = true;
-        if (!d.user.admin) { $('#t-err').textContent = 'That account is not an admin.'; return; }
-        askUser();
-      } catch (err) { $('#t-err').textContent = err.message; }
-    };
-  };
-  const askUser = () => {
-    const last = localStorage.getItem('stratum.term.user') || '';
-    box.innerHTML = `<form class="box" id="t-user"><h3>Terminal</h3>
-      <div class="note">Connects to this server over SSH. Enter your <b>Linux</b> username; the terminal asks for its password.</div>
-      <input name="u" placeholder="Linux username" value="${esc(last)}" autocapitalize="off" spellcheck="false" required>
-      <button class="primary" type="submit">Connect</button><button type="button" data-x>Cancel</button></form>`;
-    box.querySelector('[data-x]').onclick = close;
-    box.querySelector('#t-user').onsubmit = async e => {
-      e.preventDefault();
-      const user = new FormData(e.target).get('u').trim().toLowerCase();
-      if (!/^[a-z_][a-z0-9_.-]{0,31}$/.test(user)) return toast('Not a valid Linux username');
-      localStorage.setItem('stratum.term.user', user);
-      box.innerHTML = `<div class="term-full"><div class="term-bar"><b>Terminal</b><span>${esc(user)}@server</span>
-        <button type="button" data-x>Close</button></div><div class="term-host"></div></div>`;
-      box.querySelector('[data-x]').onclick = close;
-      try { session = await StratumTerm.open(box.querySelector('.term-host'), {user}); }
-      catch (err) { toast(err.message); close(); }
-    };
-  };
+// ----------------------------------------------------------------- terminal
+/* This tablet's key only shows how the server is doing. The terminal needs an admin's sign-in every time it is opened here,
+   and signs out again when it is closed. */
+async function terminal() {
+  let me, mine = false; const out = () => { if (mine) { mine = false; post('api/logout').catch(() => {}); } };
+  try { me = await api('api/me'); } catch (e) { return toast(said(e), true); }
+  if (!(me.user && me.user.admin)) {
+    const ok = await ask({title: 'Terminal', ic: 'terminal', text: 'Sign in with an admin account in Stratum. You are signed out again when you close the terminal.', ok: 'Sign in',
+      fields: [{name: 'u', label: 'Username', auto: 'username'}, {name: 'p', label: 'Password', type: 'password', auto: 'current-password'}],
+      run: async v => { const d = await post('api/login', {username: v.u, password: v.p}); mine = true; if (!d.user.admin) { out(); throw new Error('That account isn’t an admin.'); } me = await api('api/me'); }});
+    if (!ok) return out();
+  }
+  if (!me.terminal) { out(); return toast('The terminal is turned off. An admin can turn it on in Settings.', true); }
+  const v = await ask({title: 'Terminal', ic: 'terminal', text: 'Type the name of your Linux account, the one you made when you installed the server. The terminal then asks for its password.', ok: 'Open', fields: [{name: 'u', label: 'Linux username', value: store.get('term.user', ''), auto: 'off'}],
+    run: async x => { const u = x.u.trim().toLowerCase(); if (!/^[a-z_][a-z0-9_.-]{0,31}$/.test(u)) throw new Error('That can’t be a Linux username. It has only small letters and numbers.'); return {u}; }});
+  if (!v) return out();
+  store.set('term.user', v.u);
+  const d = document.createElement('dialog'); d.className = 'p-term'; d.setAttribute('aria-label', 'Terminal');
+  d.innerHTML = `<header class="p-th"><i class="led warn"></i><b>${esc(v.u)}</b><small>Connecting…</small><button type="button" class="sm">Close</button></header><div class="p-tb"></div>`;
+  document.body.append(d); d.showModal(); anim(d, [{opacity: 0, transform: 'translateY(4rem)'}, {opacity: 1, transform: 'none'}], 'smooth');
+  let s = null, open = true;
+  const close = async () => { if (!open) return; open = false; if (s) s.close(); out(); await anim(d, [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(3rem)'}], {duration: 200, easing: 'ease-in'}, {fill: 'both'}); d.remove(); };
+  $('button', d).onclick = close; d.addEventListener('cancel', e => e.preventDefault()); d.addEventListener('close', close);
+  const css = n => getComputedStyle(d).getPropertyValue(n).trim(), c = {background: '--tm-bg', foreground: '--tm-fg', cursor: '--tm-cu', cursorAccent: '--tm-bg', selectionBackground: '--tm-se', black: '--tm-0', red: '--tm-1', green: '--tm-2', yellow: '--tm-3', blue: '--tm-4', brightBlue: '--tm-4'};
   try {
-    const me = await (await fetch('api/me', {cache: 'no-store'})).json();
-    if (me.user && me.user.admin) { if (!me.terminal) { toast('The terminal is turned off on this server'); return close(); } askUser(); }
-    else signIn();
-  } catch (e) { toast("Can't reach the server"); close(); }
+    s = await StratumTerm.open($('.p-tb', d), {user: v.u, theme: Object.fromEntries(Object.entries(c).map(([k, n]) => [k, css(n)])), font: css('--mono'),
+      onState: x => { $('.p-th small', d).textContent = x === 'open' ? 'Connected' : 'Ended'; $('.p-th .led', d).className = 'led ' + (x === 'open' ? '' : 'off'); }});
+    if (!open) s.close();
+  } catch (e) { toast('The terminal could not be opened. ' + e.message, true); close(); }
 }
 
-tick();
+tick(true);
 start();

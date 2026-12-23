@@ -260,20 +260,20 @@ def _timezone():
 def _install_docker(say):
     if not shutil.which("docker"):
         if not shutil.which("apt-get"):
-            raise RuntimeError("Install Docker with your system's package manager first, then try again.")
+            raise RuntimeError("Install Docker with your system’s package manager first, then try again.")
         say("Installing Docker (only needed the first time)")
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
         subprocess.run(["apt-get", "update", "-q"], capture_output=True, timeout=600, env=env)
         r = subprocess.run(["apt-get", "install", "-y", "-q", "docker.io"], capture_output=True, text=True, timeout=1800, env=env)
         if r.returncode or not shutil.which("docker"):
-            raise RuntimeError("Docker couldn't be installed: " + _err(r))
+            raise RuntimeError("Docker couldn’t be installed: " + _err(r))
     if _docker("info", timeout=30).returncode:
         subprocess.run(["systemctl", "enable", "--now", "docker"], capture_output=True, timeout=120)
         for _ in range(15):
             if not _docker("info", timeout=30).returncode:
                 return
             time.sleep(2)
-        raise RuntimeError("Docker is installed but doesn't start. Restarting the server usually helps.")
+        raise RuntimeError("Docker is installed but doesn’t start. Restarting the server usually helps.")
 
 
 def _pull(app):
@@ -292,7 +292,7 @@ def _create(app, data_dir, say):
     r = _docker(*args, env=env, timeout=300)
     if r.returncode:
         _docker("rm", "-f", _cname(app))
-        raise RuntimeError(f"{a['name']} couldn't start: {_err(r)}")
+        raise RuntimeError(f"{a['name']} couldn’t start: {_err(r)}")
     say("Waiting for it to start")
     _wait_ready(app)
 
@@ -365,15 +365,15 @@ def run(req, data_dir, write):
         save()
         exists = shutil.which("docker") and _docker("inspect", name).returncode == 0
         if op != "install" and not exists:
-            raise RuntimeError(f"{a['name']} isn't installed")
+            raise RuntimeError(f"{a['name']} isn’t installed")
         if op == "install":
             if exists:
                 raise RuntimeError(f"{a['name']} is already installed")
             if shutil.disk_usage("/var/lib").free < 5 * 2 ** 30:
-                raise RuntimeError("The system disk has less than 5 GB free. Make room first (Disk cleaner → Clean up the system).")
+                raise RuntimeError("The system disk has less than 5 GB free. Make room first: open the Cleaner and press Clean up.")
             busy = _busy_port(app)
             if busy:
-                raise RuntimeError(f"Port {busy} is already used by another program on this server, so {a['name']} can't use it.")
+                raise RuntimeError(f"Port {busy} is already used by another program on this server, so {a['name']} can’t use it.")
             _install_docker(say)
             say(f"Downloading {a['name']} ({a['size']})")
             _pull(app)

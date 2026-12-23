@@ -1,0 +1,136 @@
+/* What makes each theme special, on top of its colours and type in themes.css. The layout stays the same. */
+
+html[data-theme] .appicon{background:var(--accent);color:var(--accent-ink);box-shadow:none}
+html[data-theme] .rail-on,html[data-theme] .set-on{background:var(--on,var(--fill))}
+
+/* ---------------------------------------------------------------------------------------------
+   Datacenter: the front of a rack. Black perforated metal, steel plates with screws, blue lights. */
+html[data-theme=datacenter] .card{background:linear-gradient(180deg,#292e35,#1f2328)}
+html[data-theme=datacenter] .rail{--sc:radial-gradient(circle,#7b8593 0 1.6px,#2f343b 2px 3.6px,#0c0e10 4.2px 5px,transparent 5.4px);
+ background:var(--sc) 7px 7px/12px 12px no-repeat,var(--sc) calc(100% - 7px) 7px/12px 12px no-repeat,var(--sc) 7px calc(100% - 7px)/12px 12px no-repeat,var(--sc) calc(100% - 7px) calc(100% - 7px)/12px 12px no-repeat,linear-gradient(90deg,#2b3037,#22262c 50%,#2b3037);box-shadow:var(--edge)}
+html[data-theme=datacenter] .rail nav a,html[data-theme=datacenter] .rail-on,html[data-theme=datacenter] .menu-l button{border-radius:5px}
+html[data-theme=datacenter] .rail-on{box-shadow:inset 3px 0 0 var(--ok)}
+html[data-theme=datacenter] .card>.card-h h2::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-right:10px;vertical-align:.12em}
+html[data-theme=datacenter] :is(.head,.sec,.g-h2,.hello) :is(h1,h2),html[data-theme=datacenter] .g-h{text-shadow:0 1px 0 #000,0 0 14px #101215}
+html[data-theme=datacenter] :is(.lead,.g-c,.foot-p){text-shadow:0 0 6px #15181c,0 0 12px #15181c;color:#c3ccd6}
+html[data-theme=datacenter] .big{letter-spacing:-.05em;font-weight:400}
+
+/* ---------------------------------------------------------------------------------------------
+   TTY: a root shell. Box-drawing lines with the title set into them, bars made of blocks, a block cursor. */
+html[data-theme=tty] .card>.card-h:first-child{margin-top:calc(var(--pad)*-1 - .74em);min-height:0;align-items:flex-start}
+html[data-theme=tty] .card>.card-h:first-child>:is(h2,.right){background:var(--bg);padding:0 9px;margin-left:-9px;color:var(--ok);line-height:1.5;position:relative;z-index:1}
+html[data-theme=tty] .card>.card-h:first-child>.right{color:var(--dim);margin:0 -9px 0 auto}
+html[data-theme=tty] .head:not(.hello) h1::after{content:"";display:inline-block;width:.56em;height:.94em;margin-left:.2em;vertical-align:-.12em;background:var(--ok);animation:tty 1.1s steps(1) infinite}
+@keyframes tty{50%{opacity:0}}
+html[data-theme=tty] .meter{border-radius:0}html[data-theme=tty] .meter i{border-radius:0;-webkit-mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px);mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)}
+html[data-theme=tty] :is(button.primary,.btn.primary){font-weight:600}
+html[data-theme=tty] :is(.dlg,.menu,.toast,#tip,.dock,.tabs,.selbar,#uploads,.rail,.login-f){box-shadow:inset 0 0 0 1px var(--glass-line)}
+html[data-theme=tty] .bento{gap:26px var(--gap)}html[data-theme=tty] :is(.b-cpu,.b-net){overflow:visible}
+html[data-theme=tty] .big{letter-spacing:-.07em}html[data-theme=tty] .seg{box-shadow:inset 0 0 0 1px var(--line2)}
+
+/* ---------------------------------------------------------------------------------------------
+   NOC wall: made to be read from across the room. Big figures, and a bar on top of each tile that says how it is. */
+html[data-theme=noc] .login h1{font-size:34px;white-space:nowrap}html[data-theme=noc] .card,html[data-theme=noc] .g>.card,html[data-theme=noc] .now-c{--strip:#2f5b91;box-shadow:inset 0 4px 0 var(--strip),inset 0 0 0 1px var(--line)}
+html[data-theme=noc] .bento .card,html[data-theme=noc] .card:has(.meter,.led){--strip:var(--ok)}
+html[data-theme=noc] .card:has(:is(.meter,.led,.pill,.on).warn){--strip:var(--warn)}html[data-theme=noc] .card:has(:is(.meter,.led,.pill,.on).bad){--strip:var(--bad)}
+html[data-theme=noc] .hero{box-shadow:inset 6px 0 0 var(--ok),inset 0 0 0 1px var(--line)}html[data-theme=noc] .hero.warn{box-shadow:inset 6px 0 0 var(--warn),inset 0 0 0 1px var(--line)}html[data-theme=noc] .hero.bad{box-shadow:inset 6px 0 0 var(--bad),inset 0 0 0 1px var(--line)}
+html[data-theme=noc] h1{font-size:48px}html[data-theme=noc] .card-h h2{font-size:19px}html[data-theme=noc] .sec h2{font-size:27px}
+html[data-theme=noc] .big{font-size:66px;font-weight:700;letter-spacing:-.03em}html[data-theme=noc] .big.m{font-size:46px}html[data-theme=noc] .big.s{font-size:34px}html[data-theme=noc] .b-cpu .big{font-size:96px}html[data-theme=noc] .ring .big{font-size:36px}
+html[data-theme=noc] .bar time{font:700 21px var(--num)}html[data-theme=noc] .bar time span{font:500 14px var(--sans)}
+
+/* ---------------------------------------------------------------------------------------------
+   Synthwave: a neon grid running to the horizon, hot pink and cyan. */
+html[data-theme=synthwave] .backdrop::before{content:"";position:absolute;left:-60%;right:-60%;top:75%;height:62%;transform-origin:50% 0;transform:perspective(300px) rotateX(64deg);
+ background:repeating-linear-gradient(90deg,transparent 0 58px,rgba(255,79,230,.75) 58px 60px),repeating-linear-gradient(180deg,rgba(255,79,230,.75) 0 2px,transparent 2px 46px);background-position:50% 0,0 0;-webkit-mask:linear-gradient(#000,rgba(0,0,0,.25));mask:linear-gradient(#000,rgba(0,0,0,.25))}
+html[data-theme=synthwave] .backdrop::after{opacity:0}
+html[data-theme=synthwave] :is(.card,.now-c){background:rgba(28,8,54,.9)}
+html[data-theme=synthwave] .alert{background:color-mix(in srgb,var(--ac) 20%,#1d0836)}
+html[data-theme=synthwave] :is(h1,.big){text-shadow:0 0 18px rgba(255,79,230,.62)}html[data-theme=synthwave] .card-h h2{font-size:15px}html[data-theme=synthwave] .sec h2{font-size:20px}
+html[data-theme=synthwave] :is(.g-c,.g-h,.sec,.head .lead,.acc .lead,.tile,.look,#login-err):not(.card *){text-shadow:0 1px 3px #0b0218,0 0 12px rgba(11,2,24,.9)}
+html[data-theme=synthwave] :is(.tile,.look) small{color:#f3e2ff}
+html[data-theme=synthwave] .big{letter-spacing:-.03em;font-size:46px}html[data-theme=synthwave] .big.m{font-size:32px}html[data-theme=synthwave] .big.s{font-size:23px}html[data-theme=synthwave] .b-cpu .big{font-size:64px}html[data-theme=synthwave] .hello h1{font-size:38px}
+html[data-theme=synthwave] :is(.meter i,.primary,.cores i){box-shadow:0 0 14px color-mix(in srgb,var(--accent) 55%,transparent)}
+
+/* ---------------------------------------------------------------------------------------------
+   Blueprint: a technical drawing. White ink on blue paper, dashed outlines with register marks, a dimension line under the title. */
+html[data-theme=blueprint] :is(.card,.now-c,.rail){background:rgba(10,46,97,.82);outline:1px dashed rgba(255,255,255,.58);outline-offset:-1px;box-shadow:none}
+html[data-theme=blueprint] .card::before{content:"";position:absolute;inset:-6px;pointer-events:none;--i:linear-gradient(#fff,#fff);
+ background:var(--i) 0 5px/11px 1px,var(--i) 5px 0/1px 11px,var(--i) 100% 5px/11px 1px,var(--i) calc(100% - 5px) 0/1px 11px,var(--i) 0 calc(100% - 5px)/11px 1px,var(--i) 5px 100%/1px 11px,var(--i) 100% calc(100% - 5px)/11px 1px,var(--i) calc(100% - 5px) 100%/1px 11px;background-repeat:no-repeat}
+html[data-theme=blueprint] .head:not(.hello) h1{width:fit-content;padding-bottom:17px;--i:linear-gradient(rgba(255,255,255,.75),rgba(255,255,255,.75));
+ background:var(--i) 0 100%/1px 11px,var(--i) 100% 100%/1px 11px,var(--i) 0 calc(100% - 5px)/100% 1px;background-repeat:no-repeat}
+html[data-theme=blueprint] :is(.dlg,.menu,.toast,#tip,.dock,.tabs,.selbar,#uploads){outline:1px dashed rgba(255,255,255,.62);outline-offset:-1px;box-shadow:0 18px 50px rgba(4,22,52,.5)}
+html[data-theme=blueprint] .big{letter-spacing:-.075em}html[data-theme=blueprint] .b-cpu,html[data-theme=blueprint] .b-net{overflow:visible}
+html[data-theme=blueprint] :is(.meter,.meter i){border-radius:0}
+
+/* ---------------------------------------------------------------------------------------------
+   Frost: panes of glass in front of an evening sky. */
+html[data-theme=frost] :is(.card,.now-c){background:linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.04)),rgba(38,27,84,.42)}
+html[data-theme=frost] .seg button.on{color:#2f2664}html[data-theme=frost] .pill{background:rgba(24,15,62,.4)}
+html[data-theme=frost] .alert{--alert-bg:transparent;background:color-mix(in srgb,var(--ac) 16%,rgba(52,37,96,.84))}
+html[data-theme=frost] .backdrop::after{opacity:.2}
+html[data-theme=frost] .btn.white,html[data-theme=frost] button.white{color:#2f2664}
+
+/* ---------------------------------------------------------------------------------------------
+   Bevel: a desktop from the nineties. The page is a window with a navy title bar on a teal desktop. */
+html[data-theme=bevel] body{letter-spacing:0;font-size:14.5px}
+html[data-theme=bevel] .backdrop::after{display:none}
+html[data-theme=bevel] .bar{margin:8px 12px 0 0;height:44px;top:0;background:#c0c0c0;box-shadow:var(--up);padding:0 14px;color:#262626}html[data-theme=bevel] .bar::before{display:none}
+html[data-theme=bevel] .bar time{box-shadow:inset 1px 1px 0 #808080,inset -1px -1px 0 #fff;padding:6px 10px}
+html[data-theme=bevel] .rail{left:8px;top:8px;bottom:8px;width:calc(var(--rail) - 16px);background:#c0c0c0;box-shadow:var(--up)}
+html[data-theme=bevel] .rail-top{background:linear-gradient(90deg,#000080,#0d76c0);margin:3px;padding:9px 12px;color:#fff}html[data-theme=bevel] .rail-top small{color:#dfe9ff}
+html[data-theme=bevel] .rail nav a .ico{color:#000080}html[data-theme=bevel] .rail nav a.on,html[data-theme=bevel] .rail nav a.on .ico,html[data-theme=bevel] .rail nav a.on .n{color:#fff}
+html[data-theme=bevel] .view{max-width:none;margin:8px 12px 12px 0;padding:0 18px calc(26px + var(--dock));background:#c0c0c0;box-shadow:var(--up);min-height:calc(100dvh - 72px - var(--dock))}
+html[data-theme=bevel] .head{margin:0 -15px 22px;padding:3px 0 0;flex-wrap:wrap;gap:14px 0;align-items:center}html[data-theme=bevel] .head-t{display:contents}
+html[data-theme=bevel] .head h1{background:linear-gradient(90deg,#000080,#0d76c0);color:#fff;font-size:16px;line-height:20px;padding:6px 10px;letter-spacing:0;flex:1 0 100%}html[data-theme=bevel] .head :is(.lead,.crumbs,.acts){margin-left:15px;margin-right:15px}html[data-theme=bevel] .head .lead{font-size:15px;margin-top:0;letter-spacing:0;flex:1 1 300px}
+html[data-theme=bevel] .sec h2{font-size:18px}html[data-theme=bevel] .card>.card-h:first-child{margin:-16px -16px 14px;padding:5px 8px;background:#666;color:#fff;min-height:0}html[data-theme=bevel] .card>.card-h:first-child :is(.right,.right b){color:#fff}html[data-theme=bevel] .card>.card-h:first-child a:not(.btn){color:#fff}html[data-theme=bevel] .card>.card-h h2{font-size:14px}
+html[data-theme=bevel] .bento .card>.card-h:first-child{background:linear-gradient(90deg,#000080,#0d76c0)}
+html[data-theme=bevel] :is(button,.btn):not(.clear,.link,.toast,.fav,.on *):not(.seg button,.rail *,.menu-l *,.up-t,.fh *,.tabs *,.cinema *,.lb *,.st-keys *){box-shadow:var(--up);color:#000;background:#c0c0c0}
+html[data-theme=bevel] :is(button,.btn):not(.clear,.link,.toast):not(.seg button,.rail *,.menu-l *,.up-t,.fh *,.tabs *,.cinema *,.lb *,.st-keys *):active{box-shadow:var(--down);transform:none}
+html[data-theme=bevel] :is(button,.btn).primary:not(.cinema *){background:#000080!important;color:#fff!important}html[data-theme=bevel] :is(button,.btn).primary:hover{background:#1531a5!important}html[data-theme=bevel] button.red:not(.cinema *){background:#a40000!important;color:#fff!important}html[data-theme=bevel] button.soft-red{color:#980000!important}
+html[data-theme=bevel] .set-n a.on{color:#fff}html[data-theme=bevel] .scale i{--th:#c0c0c0;box-shadow:var(--up);width:12px;height:20px;margin:-10px 0 0 -6px}
+html[data-theme=bevel] :is(input:not([type=checkbox],[type=range],[type=file]),select,textarea){background-color:#fff;box-shadow:var(--down);border-radius:0}
+html[data-theme=bevel] :is(.meter,.scale,.cl-m){box-shadow:var(--down);border-radius:0;height:18px;padding:3px}html[data-theme=bevel] .meter i{border-radius:0;-webkit-mask:repeating-linear-gradient(90deg,#000 0 9px,transparent 9px 11px);mask:repeating-linear-gradient(90deg,#000 0 9px,transparent 9px 11px)}html[data-theme=bevel] .meter.thin{height:12px;padding:3px}
+html[data-theme=bevel] .seg{box-shadow:var(--down);background:#fff}html[data-theme=bevel] .seg i{background:#000080;box-shadow:none}html[data-theme=bevel] .seg button.on{color:#fff}
+html[data-theme=bevel] :is(.dlg,.menu,.toast,#uploads,.selbar,.dock,.tabs){box-shadow:var(--up)!important}html[data-theme=bevel] #tip{background:#ffffe1;box-shadow:inset 0 0 0 1px #000}
+html[data-theme=bevel] .dlg h2{background:linear-gradient(90deg,#000080,#0d76c0);color:#fff;font-size:15px;padding:7px 10px;margin:-23px -23px 16px;padding-right:10px!important;min-height:0!important}html[data-theme=bevel] :is(.dlg-ic,.ap-d.lead-i){display:none}html[data-theme=bevel] .grab{visibility:hidden}
+html[data-theme=bevel] .menu-l button:hover{background:#000080;color:#fff}html[data-theme=bevel] .menu-l button:hover :is(.ico,small){color:#fff}
+html[data-theme=bevel] input[type=checkbox]:not([role=switch]){border-radius:0;background:#fff;box-shadow:var(--down)}html[data-theme=bevel] input[type=checkbox]:not([role=switch])::before{background:#000}
+html[data-theme=bevel] input[role=switch]{box-shadow:var(--down);background:#fff}html[data-theme=bevel] input[role=switch]::before{background:#c0c0c0;box-shadow:var(--up)}html[data-theme=bevel] input[role=switch]:checked{background:#000080}
+html[data-theme=bevel] input[type=range]::-webkit-slider-thumb{border-radius:0;background:#c0c0c0;box-shadow:var(--up);width:16px;height:24px;margin-top:-9px}html[data-theme=bevel] input[type=range]::-moz-range-thumb{border-radius:0;background:#c0c0c0;box-shadow:var(--up);width:16px;height:24px}
+html[data-theme=bevel] .rail-top .appicon{background:#c0c0c0;color:#000080}html[data-theme=bevel] .big{font-weight:400;letter-spacing:-.02em}html[data-theme=bevel] .face{background:#6a6a6a}
+html[data-theme=bevel] .login-box{width:min(390px,100%);padding:3px 3px 22px;gap:18px;background:#c0c0c0;box-shadow:var(--up)}html[data-theme=bevel] .login-box>*{width:calc(100% - 44px)}html[data-theme=bevel] .login-box .login-mark{width:76px;height:76px;margin:10px 0 2px}html[data-theme=bevel] .login-mark .mark{width:48px;height:48px}
+html[data-theme=bevel] .login-box h1{order:-1;width:100%;padding:6px 10px;background:linear-gradient(90deg,#000080,#0d76c0);color:#fff;font-size:15px;line-height:20px;letter-spacing:0;text-align:left}html[data-theme=bevel] .login-f{box-shadow:none}html[data-theme=bevel] .login-f input:not(:focus){box-shadow:var(--down)!important}
+html[data-theme=bevel] .pill{background:#fff;box-shadow:inset 1px 1px 0 #808080,inset -1px -1px 0 #dfdfdf}
+
+/* ---------------------------------------------------------------------------------------------
+   Silver: brushed aluminium in daylight, engraved headings, white enamel plates. */
+html[data-theme=silver] :is(.card,.now-c){background:linear-gradient(180deg,#fff,#f3f5f7)}
+html[data-theme=silver] .backdrop::after{opacity:.16}html[data-theme=silver]{--th:#12161b}html:is([data-theme=silver],[data-theme=bevel]) .alert.info .al-i{color:#fff}
+html[data-theme=silver] :is(.head,.sec,.g-h2,.hello) :is(h1,h2){text-shadow:0 1px 0 rgba(255,255,255,.85)}
+html[data-theme=silver] .big{letter-spacing:-.055em}
+html[data-theme=silver] :is(.dlg,.menu,.toast){box-shadow:inset 0 0 0 1px var(--glass-line),0 24px 70px rgba(24,36,56,.28)}
+html[data-theme=silver] dialog::backdrop{background:rgba(34,44,60,.38)}html[data-theme=silver] .menu::backdrop{background:transparent}
+
+/* the picture behind a film or an album is a pale wash in the two light themes, so dark text stays readable */
+html:is([data-theme=silver],[data-theme=bevel]) .f-back{opacity:.62}html:is([data-theme=silver],[data-theme=bevel]) .f-back img{--back-l:1.15}
+html:is([data-theme=silver],[data-theme=bevel]) .f-back::after{background:linear-gradient(color-mix(in srgb,var(--bg) 78%,transparent),color-mix(in srgb,var(--bg) 58%,transparent) 200px)}
+html:is([data-theme=silver],[data-theme=bevel]) .film .btn.white,html:is([data-theme=silver],[data-theme=bevel]) .film button.white{background:var(--accent);color:var(--accent-ink)}
+
+/* sharp corners all the way through, for the three themes that have none (round things stay round) */
+html:is([data-theme=tty],[data-theme=blueprint],[data-theme=bevel]) :where(#app,dialog,#uploads,#toasts,#tip) :where(:not(.spin,.lamp,.led,.dot,.cooler,.cooler *,.lk,.lk *,.pl *,.ring *,[class*=fan] *)){border-radius:0}
+html:is([data-theme=tty],[data-theme=blueprint],[data-theme=bevel]) :is(.card,.rail,.dlg,.menu,.menu-h,.menu-l,.toast,.alert,.pill,.sq,.face,.appicon,.pic,.al-i,.hero-i,.fr,.tl,.ap-i,.dock,.tabs,.tabs *,.selbar,#uploads,#tip,.bone,.up-t,.menu-l button,.rail nav a,.rail-on,.seg *,.hours i,.cores *,.cl-m,.cl-m i,.cl-on,.cl-t button,.dlg-ic,.login-mark,.login-f,.login-f input,.f-pic,.ab-pic,.np-c .pic,.fp .pic,.now-c .pic){border-radius:0!important}
+html:is([data-theme=tty],[data-theme=blueprint]) input[role=switch],html:is([data-theme=tty],[data-theme=blueprint]) input[role=switch]::before,html:is([data-theme=tty],[data-theme=blueprint],[data-theme=bevel]) :is(input[role=switch],input[role=switch]::before,input[type=checkbox]){border-radius:0}
+
+@media (max-width:820px),(max-height:500px){
+ html[data-theme=noc] h1{font-size:40px}html[data-theme=noc] .big{font-size:54px}html[data-theme=noc] .b-cpu .big{font-size:78px}
+ html[data-theme=datacenter] .tabs .on{color:#90c8ff}
+ html[data-theme=synthwave] .hello h1{font-size:30px}html[data-theme=synthwave] .big{font-size:38px}
+ html[data-theme=tty]{--gap:20px}html[data-theme=blueprint]{--gap:16px}
+ html[data-theme=bevel] .bar{margin:0;box-shadow:inset 0 -1px 0 #0a0a0a,inset 0 -2px 0 #808080}html[data-theme=bevel] .view{margin:6px 6px calc(96px + env(safe-area-inset-bottom));padding:0 12px 20px;min-height:0}html[data-theme=bevel] .head{flex-direction:row;margin:0 -9px 18px}html[data-theme=bevel] .head :is(.lead,.crumbs,.acts){margin-left:10px;margin-right:10px}
+ html[data-theme=bevel] .dlg:not(.np){position:fixed}html[data-theme=bevel] .dlg:not(.np) .dlg-in{padding-top:26px}html[data-theme=bevel] .dlg:not(.np) .grab{position:absolute;inset:0 60px auto 0;height:44px;z-index:1;visibility:visible;opacity:0}html[data-theme=bevel] .dlg:not(.np) h2{margin:-23px -17px 16px}
+ html[data-theme=bevel] h1.set-h{margin:3px -9px 18px;padding:6px 10px;background:linear-gradient(90deg,#000080,#0d76c0);color:#fff;font-size:16px;line-height:20px;letter-spacing:0}html[data-theme=bevel] .head .crumbs{flex:1 1 100%;margin-left:10px}
+ html:is([data-theme=tty],[data-theme=blueprint],[data-theme=bevel]) .menu:not(.menu-t){background:var(--glass-solid)}html[data-theme=tty] .menu:not(.menu-t){box-shadow:0 0 0 1px var(--glass-line)!important}
+ html[data-theme=bevel] .head .lead{flex:1 1 200px}html[data-theme=bevel] .hello .acts{position:static}html[data-theme=bevel] .set-n a.on{color:inherit}
+ html:is([data-theme=tty],[data-theme=bevel],[data-theme=blueprint],[data-theme=synthwave]) .seg button{padding:0 10px}html:is([data-theme=tty],[data-theme=blueprint]) .set-n a{font-size:15.5px}html:is([data-theme=tty],[data-theme=blueprint]) .set-n small{font-size:14px}
+}
+@media (prefers-reduced-motion:reduce){html[data-theme=tty] .head:not(.hello) h1::after{animation:none}}

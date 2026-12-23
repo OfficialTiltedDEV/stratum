@@ -27,7 +27,7 @@ id "$DUSER" >/dev/null 2>&1 || DUSER=root
 # Media folders = Stratum shares that are marked "media".
 DIRS=$(python3 -c 'import json,sys; [print(s["path"]) for s in json.load(open(sys.argv[1]))["shares"] if s.get("media")]' "$CONFIG")
 if [ -z "$DIRS" ]; then
-  echo "No Stratum share is marked as a media share. Tick 'media' for one under Administration → Shares, then run this again."
+  echo "No Stratum folder has films, music or photos yet. In Stratum: Settings, Shared folders, open a folder and turn on 'Films, music or photos'. Then run this again."
   exit 1
 fi
 

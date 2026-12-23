@@ -1,0 +1,2 @@
+# Pictures for the README. The server doesn't need them, so `stratum update` doesn't download them.
+/docs export-ignore

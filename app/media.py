@@ -161,6 +161,7 @@ def probe(path):
             "pix_fmt": v.get("pix_fmt") if v else None,
             "width": v.get("width") if v else None,
             "height": v.get("height") if v else None,
+            "hdr": bool(v) and v.get("color_transfer") in ("smpte2084", "arib-std-b67"),
             "acodec": a.get("codec_name") if a else None}
     with _probe_lock:
         if len(_probe_cache) > 5000:
@@ -229,9 +230,141 @@ def thumbnail(path, k, cache_dir, cached_only=False):
         return None
 
 
+_still_slot = threading.Semaphore(1)
+# HDR pictures look grey and flat unless their light is brought down to what a normal screen shows
+_SDR = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+        "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+
+
+def _frame(src, out, vf, seek=None):
+    """One picture out of a film (or out of a picture), as a JPEG. False when it didn't work."""
+    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-threads", "2"]
+    if seek is not None:
+        cmd += ["-ss", f"{seek:.1f}"]
+    cmd += ["-i", src, "-map", "0:v:0", "-frames:v", "1", "-vf", vf, "-q:v", "3", out]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=45)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return os.path.exists(out) and os.path.getsize(out) > 0
+
+
+def _without_bars(src, out):
+    """Films are often stored with black bars above and below: cut them off."""
+    try:
+        t = subprocess.run([FFMPEG, "-hide_banner", "-loop", "1", "-i", src, "-frames:v", "6",
+                            "-vf", "cropdetect=limit=26:round=2:reset=0", "-f", "null", "-"],
+                           capture_output=True, timeout=20).stderr.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", t)
+    size = re.search(r"Video: .*?(\d{3,5})x(\d{3,5})", t)
+    if not found or not size:
+        return False
+    (cw, ch, cx, cy), (fw, fh) = map(int, found[-1]), map(int, size.groups())
+    if cw < fw * .5 or ch < fh * .5 or (cw > fw - 8 and ch > fh - 8):  # a dark picture, or no bars at all
+        return False
+    return _frame(src, out, f"crop={cw}:{ch}:{cx}:{cy}")
+
+
+def still(path, cache_dir, cached_only=False):
+    """A large picture from the film itself, to put behind its title. Three places in the first third are tried, and the
+    one with the most in it wins: dark and empty pictures make small files. None when it can't be made."""
+    if not FFMPEG:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = hashlib.sha1(f"still\n{path}\n{st.st_mtime_ns}\n{st.st_size}".encode()).hexdigest()
+    out = os.path.join(cache_dir, "stills", key[:2], key + ".jpg")
+    have = lambda: out if os.path.getsize(out) > 0 else None
+    if os.path.exists(out):
+        return have()
+    if cached_only:
+        return None
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with _still_slot:
+        if os.path.exists(out):
+            return have()
+        info = probe(path) or {}
+        size = "scale='min(1280,iw)':-2"
+        tries = [os.path.join(os.path.dirname(out), f"{key}.{i}.tmp.jpg") for i in range(4)]
+        for tmp, part in zip(tries, (.12, .21, .32)):
+            at = (info.get("duration") or 0) * part
+            if not (info.get("hdr") and _frame(path, tmp, f"{size},{_SDR}", at)):
+                _frame(path, tmp, size, at)
+        best = max((t for t in tries if os.path.exists(t)), key=os.path.getsize, default=None)
+        if best and os.path.getsize(best) > 0:
+            os.replace(tries[3] if _without_bars(best, tries[3]) else best, out)
+        else:
+            open(out, "wb").close()  # remember that it can't be done
+        for t in tries:
+            if os.path.exists(t):
+                os.unlink(t)
+    return have()
+
+
+FILL_AFTER = float(os.environ.get("STRATUM_FILL_AFTER", "90"))  # seconds after starting
+
+
+def fill_stills(library, store, busy):
+    """Makes the large pictures for new films one at a time, while nobody is watching anything."""
+    done = set()
+    time.sleep(FILL_AFTER)
+    while True:
+        try:
+            shares = store.all_shares()
+            roots = {x["name"]: x["path"] for x in shares}
+            for it in library.get("video", shares):
+                key = (it["share"], it["path"], it["mtime"])
+                if key in done or it["share"] not in roots:
+                    continue
+                while busy():
+                    time.sleep(60)
+                still(os.path.join(roots[it["share"]], it["path"]), store.cache_dir)
+                done.add(key)
+                time.sleep(1.5)
+        except Exception as e:
+            print("large pictures:", e, flush=True)
+        time.sleep(600)
+
+
 # -------------------------------------------------------------- conversion
 
 transcode_slots = threading.Semaphore(int(os.environ.get("STRATUM_MAX_TRANSCODES", "3")))
+SLOT_WAIT = 6  # seconds: jumping in a film stops one conversion and starts the next, so give the old one time to end
+
+
+def why_failed(err):
+    """ffmpeg's last words, in plain English."""
+    e = (err or "").strip()
+    damaged = "The file looks damaged, or it isn’t completely copied yet."
+    for find, say in (("Invalid data found", damaged), ("moov atom not found", damaged), ("End of file", damaged),
+                      ("No such file", "That file isn’t there any more."),
+                      ("Permission denied", "The server has no permission for that file."),
+                      ("Input/output error", "The disk it is on can’t be read right now."),
+                      ("No space left", "The system disk is full."),
+                      ("does not contain any stream", "There is no picture or sound in that file."),
+                      ("matches no streams", "There is no picture or sound in that file.")):
+        if find in e:
+            return say
+    return "The conversion failed: " + (e[-200:] or "no output")
+
+
+_burst = {}
+
+
+def can_burst():
+    """Can this ffmpeg (6.1 or newer) read the first part of a film at full speed before it slows down?"""
+    if "ok" not in _burst:
+        try:
+            r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-readrate", "1", "-readrate_initial_burst", "1",
+                                "-f", "lavfi", "-i", "nullsrc=d=0.04", "-f", "null", "-"], capture_output=True, timeout=10)
+            _burst["ok"] = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            _burst["ok"] = False
+    return _burst["ok"]
 
 # Hardware video encoding (Intel Quick Sync / AMD through VA-API). Detected once at start-up by
 # actually encoding a few test frames, so it's only used when it really works.
@@ -325,7 +458,7 @@ def detect_hw():
         print("hardware video: NVIDIA card found but NVENC failed:", nv_err[:200], flush=True)
         HW["nvidia_error"] = nv_err[:200]
     elif not os.path.exists("/proc/driver/nvidia") and _has_nvidia_card():
-        HW["nvidia_error"] = "NVIDIA's driver isn't loaded (run  sudo stratum nvidia  and restart)"
+        HW["nvidia_error"] = "NVIDIA’s driver isn’t loaded (run  sudo stratum nvidia  and restart)"
     devices = sorted(glob.glob("/dev/dri/renderD*"))
     if not devices:
         HW.update(checked=True, vaapi=None, status="no graphics device found (/dev/dri)")
@@ -363,7 +496,7 @@ def detect_hw():
         HW.update(checked=True, vaapi=None, status="NVIDIA card found, but its video encoder failed: " + HW["nvidia_error"])
         return HW
     HW.update(checked=True, vaapi=None,
-              status="the graphics driver can't encode H.264 (install intel-media-va-driver or i965-va-driver): " + last_err[:160])
+              status="the graphics driver can’t encode H.264 (install intel-media-va-driver or i965-va-driver): " + last_err[:160])
     return HW
 
 

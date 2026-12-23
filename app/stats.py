@@ -77,6 +77,10 @@ def read(path, default=""):
         return default
 
 
+# Traffic of apps, virtual machines and VPNs also passes through the real network card: don't count it twice.
+INNER = ("ifb", "veth", "docker", "br-", "virbr", "podman", "cni", "tailscale", "wg", "tun", "tap", "zt")
+
+
 class Sampler:
     """Samples CPU and network counters in the background so rates are always ready."""
 
@@ -88,6 +92,7 @@ class Sampler:
         self.per_core = []
         self.net_rates = {}
         self.hist = {"cpu": [], "mem": [], "rx": [], "tx": [], "power": []}
+        self.seq = 0  # how many samples were taken: graphs use it to scroll by exactly the new ones
         self.power_w = None
         self.gpus = []
         self._ticks = 0
@@ -121,7 +126,7 @@ class Sampler:
             name, _, data = line.partition(":")
             name = name.strip()
             fields = data.split()
-            if name == "lo" or name.startswith(("ifb", "veth")) or len(fields) < 9:
+            if name == "lo" or name.startswith(INNER) or len(fields) < 9:
                 continue
             out[name] = (int(fields[0]), int(fields[8]))
         return out
@@ -169,6 +174,7 @@ class Sampler:
                 h = self.hist[key]
                 h.append(round(val, 1))
                 del h[:-self.history]
+            self.seq += 1
 
     def run(self):
         while True:
@@ -191,7 +197,7 @@ class Sampler:
                 "net_rates": dict(self.net_rates),
                 "power_w": self.power_w,
                 "gpus": [dict(g) for g in self.gpus],
-                "history": {k: list(v) for k, v in self.hist.items()},
+                "history": dict({k: list(v) for k, v in self.hist.items()}, seq=self.seq),
             }
 
 

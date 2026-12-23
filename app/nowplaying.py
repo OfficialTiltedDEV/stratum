@@ -30,7 +30,7 @@ def device_name(agent):
     for name, pat in (("Edge", "Edg/"), ("Samsung Internet", "SamsungBrowser"), ("Firefox", "Firefox/"),
                       ("Chrome", "Chrome/"), ("Safari", "Safari/")):
         if pat in a:
-            return f"{dev} · {name}"
+            return f"{dev}, {name}"
     return dev
 
 

@@ -1,20 +1,29 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en" class="web panel"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#090b0e">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Stratum · Display</title>
-<link rel="icon" href="static/icon.svg">
+<meta name="apple-mobile-web-app-title" content="Stratum">
+<meta name="format-detection" content="telephone=no">
+<title>Stratum tablet</title>
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="static/icon-180.png">
 <script src="static/theme.js"></script>
-<link rel="stylesheet" href="static/panel.css">
-<link rel="stylesheet" href="static/term.css">
 <link rel="stylesheet" href="static/themes.css">
+<link rel="stylesheet" href="static/term.css">
+<link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/app-themes.css">
+<link rel="stylesheet" href="static/panel.css">
 </head><body>
+<div class="backdrop" aria-hidden="true"></div>
+<div id="edge" aria-hidden="true"></div>
 <div id="root"></div>
-<div id="dim"></div>
+<div id="dim" aria-hidden="true"></div>
+<script src="static/ui.js"></script>
+<script src="static/board.js"></script>
 <script src="static/term.js"></script>
 <script src="static/panel.js"></script>
 </body></html>

@@ -1,5 +1,7 @@
 """HTTP server: serves the web app and the JSON API."""
 
+import gzip
+import hashlib
 import json
 import mimetypes
 import os
@@ -24,9 +26,13 @@ from .meta import parse_name
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-STATIC = {"pages.js": "application/javascript; charset=utf-8", "history.js": "application/javascript; charset=utf-8",
+STATIC = {"ui.js": "application/javascript; charset=utf-8", "files.js": "application/javascript; charset=utf-8",
+          "media.js": "application/javascript; charset=utf-8", "hardware.js": "application/javascript; charset=utf-8",
+          "settings.js": "application/javascript; charset=utf-8",
+          "pages.js": "application/javascript; charset=utf-8", "history.js": "application/javascript; charset=utf-8",
           "app.js": "application/javascript; charset=utf-8",
           "panel.js": "application/javascript; charset=utf-8",
+          "board.js": "application/javascript; charset=utf-8",
           "panel.css": "text/css; charset=utf-8",
           "term.js": "application/javascript; charset=utf-8",
           "term.css": "text/css; charset=utf-8",
@@ -34,7 +40,9 @@ STATIC = {"pages.js": "application/javascript; charset=utf-8", "history.js": "ap
           "vendor/xterm.css": "text/css; charset=utf-8",
           "vendor/addon-fit.js": "application/javascript; charset=utf-8",
           "app.css": "text/css; charset=utf-8",
-          "icon.svg": "image/svg+xml",
+          "app-themes.css": "text/css; charset=utf-8",
+          "icon.svg": "image/svg+xml", "icon-180.png": "image/png", "icon-512.png": "image/png",
+          "app.webmanifest": "application/manifest+json; charset=utf-8",
           "theme.js": "application/javascript; charset=utf-8",
           "tv.js": "application/javascript; charset=utf-8",
           "tv.css": "text/css; charset=utf-8",
@@ -43,6 +51,36 @@ STATIC = {"pages.js": "application/javascript; charset=utf-8", "history.js": "ap
 for _f in os.listdir(os.path.join(STATIC_DIR, "vendor", "fonts")) if os.path.isdir(os.path.join(STATIC_DIR, "vendor", "fonts")) else []:
     if _f.endswith(".woff2"):
         STATIC["vendor/fonts/" + _f] = "font/woff2"
+_statics = {}  # name -> (changed, contents, gzipped contents or None, short hash)
+
+
+def static_file(name):
+    """(contents, gzipped or None, hash) of one of the web app's own files. Kept in memory, and read again when
+    the file changes."""
+    path = os.path.join(STATIC_DIR, name)
+    st = os.stat(path)
+    now = (st.st_mtime_ns, st.st_size)
+    hit = _statics.get(name)
+    if not hit or hit[0] != now:
+        with open(path, "rb") as f:
+            data = f.read()
+        text = not name.endswith((".woff2", ".png")) and len(data) > 1000
+        hit = _statics[name] = (now, data, gzip.compress(data, 9, mtime=0) if text else None, hashlib.sha1(data).hexdigest()[:12])
+    return hit[1:]
+
+
+def static_page(name):
+    """An HTML page whose scripts and styles carry their hash in the address: browsers can then keep those files
+    for good, and still get new ones right after an update."""
+    def stamp(m):
+        try:
+            return m.group(1) + m.group(2) + b"?v=" + static_file(m.group(2).decode())[2].encode() + b'"'
+        except OSError:
+            return m.group(0)  # not there: leave the address as it is
+    data = re.sub(rb'((?:href|src)="static/)([^"?]+?\.(?:js|css|svg|png|webmanifest))"', stamp, static_file(name)[0])
+    return data, gzip.compress(data, 6, mtime=0), hashlib.sha1(data).hexdigest()[:12]
+
+
 INLINE_OK = ("image/", "video/", "audio/", "text/plain", "application/pdf")
 COOKIE = "stratum_session"
 CSP_APP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -101,6 +139,7 @@ ROUTES = {
     ("GET", "/api/media/library"): ("media_library", "user"),
     ("GET", "/api/media/info"): ("media_info", "user"),
     ("GET", "/api/media/thumb"): ("media_thumb", "user"),
+    ("GET", "/api/media/still"): ("media_still", "user"),
     ("GET", "/api/media/stream"): ("media_stream", "user"),
     ("GET", "/api/media/subtitle"): ("media_subtitle", "user"),
     ("GET", "/api/media/progress"): ("progress_get", "user"),
@@ -144,6 +183,7 @@ ROUTES = {
     ("GET", "/api/tv/keys"): ("tv_keys", "public"),
     ("GET", "/api/tv/library"): ("tv_library", "public"),
     ("GET", "/api/tv/art"): ("tv_art", "public"),
+    ("GET", "/api/tv/info"): ("tv_info", "public"),
     ("GET", "/api/tv/files"): ("tv_files", "public"),
     ("GET", "/api/tv/raw"): ("tv_raw", "public"),
     ("POST", "/api/tv/play"): ("tv_play", "public"),
@@ -248,13 +288,13 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
         except FileNotFoundError:
-            self._error(404, "File not found")
+            self._error(404, "That file isn’t there any more.")
         except PermissionError:
             self._error(403, "The server has no permission for that file or folder: it belongs to another user. "
-                             "An admin can fix it with Disks → Fix permissions.")
+                             "An admin can fix it on the Disks page: press … and choose Fix permissions.")
         except Exception:
             traceback.print_exc()
-            self._error(500, "Internal server error")
+            self._error(500, "Something went wrong on the server. The details are in its log.")
 
     def _error(self, code, msg):
         if self.headers_sent:
@@ -304,6 +344,11 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200, extra=None):
         data = json.dumps(obj).encode()
         h = {"Cache-Control": "no-store"}
+        if len(data) > 1400:
+            h["Vary"] = "Accept-Encoding"
+            if self._gzip_ok():
+                data = gzip.compress(data, 4, mtime=0)
+                h["Content-Encoding"] = "gzip"
         h.update(extra or {})
         self._start(code, "application/json", len(data), h)
         if not self.head_only:
@@ -334,33 +379,54 @@ class Handler(BaseHTTPRequestHandler):
     def _share(self, name, write=False):
         share = self.app.store.get_share(self.user, name)
         if not share:
-            raise HttpError(404, "No such share")
+            raise HttpError(404, "That folder isn’t shared any more.")
         if write and not self.app.store.can_write(self.user, share):
-            raise HttpError(403, "You can't change files in this share")
+            raise HttpError(403, "You’re not allowed to change files in this folder.")
         if not os.path.isdir(share["path"]):
-            raise HttpError(404, f"The folder for share '{share['name']}' is missing")
+            raise HttpError(404, f"“{share['name']}” can’t be found. Is its disk plugged in?")
         return share
 
     def _target(self, write=False):
         share = self._share(self._arg("share"), write)
         return share, files.resolve(share["path"], self._arg("path", ""))
 
+    def _gzip_ok(self):
+        return "gzip" in self.headers.get("Accept-Encoding", "")
+
+    def _same(self, tag):
+        """The browser already has this version: tell it so instead of sending it again."""
+        return tag in [t.strip().removeprefix("W/") for t in self.headers.get("If-None-Match", "").split(",")]
+
     def _send_static(self, name, ctype):
-        with open(os.path.join(STATIC_DIR, name), "rb") as f:
-            data = f.read()
-        self._start(200, ctype, len(data),
-                    {"Content-Security-Policy": CSP_APP, "Cache-Control": "no-cache"})
+        data, small, tag = static_page(name) if name.endswith(".html") else static_file(name)
+        kept = self._arg("v", "", False) == tag or name.endswith(".woff2")
+        h = {"Content-Security-Policy": CSP_APP, "ETag": f'W/"{tag}"', "Vary": "Accept-Encoding",
+             "Cache-Control": "public, max-age=31536000, immutable" if kept else "no-cache"}
+        if self._same(f'"{tag}"'):
+            return self._start(304, ctype, 0, h)
+        if small and self._gzip_ok():
+            data = small
+            h["Content-Encoding"] = "gzip"
+        self._start(200, ctype, len(data), h)
         if not self.head_only:
             self.wfile.write(data)
 
-    def _send_file(self, path, download=False, ctype=None):
-        """Send a file with HTTP Range support, so videos can seek and downloads resume."""
+    def _send_file(self, path, download=False, ctype=None, keep=False):
+        """Send a file with HTTP Range support, so videos can seek and downloads resume. keep: the address names
+        this exact version (v=…), so the browser never has to ask again."""
         if os.path.isdir(path):
             raise HttpError(400, "That is a folder")
-        size = os.path.getsize(path)
+        st = os.stat(path)
+        size = st.st_size
+        tag = f'"{st.st_mtime_ns:x}-{size:x}"'
+        cache = "private, max-age=" + ("31536000, immutable" if keep else "3600" if ctype else "60")
         ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
         start, end, code = 0, size - 1, 200
         rng = self.headers.get("Range", "")
+        if self.headers.get("If-Range", tag) != tag:
+            rng = ""  # the file changed since the first part was sent: start over
+        if not rng and self._same(tag):
+            return self._start(304, ctype, 0, {"ETag": tag, "Cache-Control": cache})
         if rng.startswith("bytes=") and size > 0:
             first, _, last = rng[6:].split(",")[0].strip().partition("-")
             try:
@@ -385,7 +451,8 @@ class Handler(BaseHTTPRequestHandler):
             # Files from users must never run scripts in our origin (e.g. an uploaded .svg/.html)
             "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; "
                                        "media-src 'self'; style-src 'unsafe-inline'",
-            "Cache-Control": "private, max-age=3600",
+            "Cache-Control": cache,
+            "ETag": tag,
         }
         if code == 206:
             headers["Content-Range"] = f"bytes {start}-{end}/{size}"
@@ -451,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
         store = self.app.store
         body = self._body_json()
         if not store.verify(self.user["name"], str(body.get("old", ""))):
-            raise HttpError(400, "Your current password is wrong")
+            raise HttpError(400, "That isn’t the password you have now. Try again.")
         store.update_user(self.user["name"], password=str(body.get("new", "")))
         # changing the password signs out every browser; sign this one back in
         token = store.create_session(self.user["name"], self._ip(), self._device())
@@ -488,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
     def files_list(self):
         share, path = self._target()
         if not os.path.isdir(path):
-            raise HttpError(404, "Folder not found")
+            raise HttpError(404, "That folder isn’t there any more.")
         self._json({"share": share["name"], "path": files.rel_of(share["path"], path),
                     "writable": self.app.store.can_write(self.user, share),
                     "entries": files.listdir(path)})
@@ -510,12 +577,13 @@ class Handler(BaseHTTPRequestHandler):
         if not paths:
             raise HttpError(400, "Nothing selected")
         base = os.path.realpath(share["path"])
-        name = (os.path.basename(paths[0]) if len(paths) == 1 else share["name"]) or share["name"]
         parent = os.path.dirname(paths[0]) if len(paths) == 1 else os.path.commonpath(paths)
         if len(paths) > 1 and parent in paths:
             parent = os.path.dirname(parent)
         if not parent.startswith(base):
             parent = base
+        top = paths[0] if len(paths) == 1 else parent  # named after what is in it, or the folder it came from
+        name = share["name"] if top == base else os.path.basename(top)
         self._start(200, "application/zip", None, {
             "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}.zip",
             "Cache-Control": "no-store"})
@@ -531,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
     def files_upload(self):
         share, folder = self._target(write=True)
         if not os.path.isdir(folder):
-            raise HttpError(404, "Folder not found")
+            raise HttpError(404, "That folder isn’t there any more.")
         length = int(self.headers.get("Content-Length") or -1)
         if length < 0:
             raise HttpError(411, "Missing Content-Length")
@@ -569,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
         target = os.path.join(parent, files.check_name(b.get("name")))
         files.resolve(share["path"], files.rel_of(share["path"], target))
         if os.path.lexists(target):
-            raise HttpError(409, "Something with that name already exists")
+            raise HttpError(409, "There is already something with that name here. Choose another name.")
         os.mkdir(target)
         self._json({"ok": True})
 
@@ -578,10 +646,10 @@ class Handler(BaseHTTPRequestHandler):
         share = self._share(b.get("share"), write=True)
         src = files.resolve(share["path"], b.get("path", ""))
         if src == os.path.realpath(share["path"]):
-            raise HttpError(400, "You can't rename the share itself")
+            raise HttpError(400, "A shared folder gets a new name in Settings, under Shared folders.")
         dest = os.path.join(os.path.dirname(src), files.check_name(b.get("name")))
         if os.path.lexists(dest):
-            raise HttpError(409, "Something with that name already exists")
+            raise HttpError(409, "There is already something with that name here. Choose another name.")
         os.rename(src, dest)
         self._json({"ok": True})
         if share.get("media"):
@@ -601,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
             parent = files.resolve(base, os.path.dirname(rel))
             t = os.path.join(parent, files.check_name(os.path.basename(rel)))
             if t == base or not os.path.lexists(t):
-                raise HttpError(400, f"Can't delete {p}")
+                raise HttpError(400, f"“{os.path.basename(rel) or p}” can’t be deleted. It may be gone already.")
             targets.append(t)
         for t in targets:
             files.delete(t)
@@ -619,26 +687,29 @@ class Handler(BaseHTTPRequestHandler):
         items = lib.get(k, self.app.store.shares_for(self.user))
         if k == "video" and getattr(self.app, "meta", None):
             allm = self.app.meta.all()
-            items = [dict(i, meta=_meta_brief(allm.get(f"{i['share']}\n{i['path']}"))) for i in items]
+            items = [dict(i, meta=_meta_brief(allm.get(f"{i['share']}\n{i['path']}"), path=i["path"])) for i in items]
         self._json({"items": items,
                     "scanning": lib.scanning, "scanned_at": lib.scanned_at})
 
     def media_info(self):
         share, path = self._target()
+        self._json(self._film_info(share, path, self.user["name"]))
+
+    def _film_info(self, share, path, user_name):
         k = media.kind(path)
         info = media.probe(path) if k in ("video", "audio") else None
         rel = files.rel_of(share["path"], path)
-        prog = next((p for p in self.app.store.get_progress(self.user["name"])
+        prog = next((p for p in self.app.store.get_progress(user_name)
                      if p["share"] == share["name"] and p["path"] == rel), None)
         folder = os.path.dirname(rel)
         subs = [{"label": s["label"], "path": f"{folder}/{s['file']}".lstrip("/")}
                 for s in media.find_subtitles(path)] if k == "video" else []
-        self._json({"name": os.path.basename(path), "kind": k, "size": os.path.getsize(path),
-                    "duration": (info or {}).get("duration"),
-                    "vcodec": (info or {}).get("vcodec"), "acodec": (info or {}).get("acodec"),
-                    "width": (info or {}).get("width"), "height": (info or {}).get("height"),
-                    "native": media.is_native(path, k, info),
-                    "can_transcode": bool(media.FFMPEG), "subtitles": subs, "progress": prog})
+        return {"name": os.path.basename(path), "kind": k, "size": os.path.getsize(path),
+                "duration": (info or {}).get("duration"),
+                "vcodec": (info or {}).get("vcodec"), "acodec": (info or {}).get("acodec"),
+                "width": (info or {}).get("width"), "height": (info or {}).get("height"),
+                "native": media.is_native(path, k, info),
+                "can_transcode": bool(media.FFMPEG), "subtitles": subs, "progress": prog}
 
     def media_thumb(self):
         _, path = self._target()
@@ -648,10 +719,19 @@ class Handler(BaseHTTPRequestHandler):
         night = bool(self.app.now and self.app.now.is_movie_night())
         thumb = media.thumbnail(path, k, self.app.store.cache_dir, cached_only=night)
         if thumb:
-            return self._send_file(thumb, ctype="image/jpeg")
+            return self._send_file(thumb, ctype="image/jpeg", keep=bool(self._arg("v", "", False)))
         if k == "image" and os.path.splitext(path)[1].lower() in media.NATIVE_IMAGE_EXT:
             return self._send_file(path)
         raise HttpError(404, "No thumbnail")
+
+    def media_still(self):
+        """A large picture from the film, for behind its title."""
+        _, path = self._target()
+        night = bool(self.app.now and self.app.now.is_movie_night())
+        pic = media.still(path, self.app.store.cache_dir, cached_only=night) if media.kind(path) == "video" else None
+        if not pic:
+            raise HttpError(404, "No picture")
+        self._send_file(pic, ctype="image/jpeg", keep=bool(self._arg("v", "", False)))
 
     def media_stream(self):
         """Convert on the fly with ffmpeg for formats browsers can't play."""
@@ -665,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             start = max(float(self._arg("t", "0", False)), 0.0)
         except ValueError:
             start = 0.0
-        if not media.transcode_slots.acquire(blocking=False):
+        if not media.transcode_slots.acquire(timeout=media.SLOT_WAIT):
             raise HttpError(503, "The server is busy converting other videos. Try again soon.")
         proc = None
         try:
@@ -685,12 +765,14 @@ class Handler(BaseHTTPRequestHandler):
             if not first:
                 err = proc.stderr.read().decode(errors="replace").strip().splitlines()
                 print(f"conversion failed for {os.path.basename(path)}: {err[-1] if err else 'no output'}", flush=True)
-                raise HttpError(500, "The conversion failed: " + (err[-1][-200:] if err else "no output"))
+                raise HttpError(500, media.why_failed(err[-1] if err else ""))
             proc.stderr.close()
             self._start(200, ctype, None, {"Cache-Control": "no-store",
                                            "X-Stratum-Encoder": "hardware" if used_hw else "software"})
             if self.head_only:
                 return
+            # paused for 20 minutes: stop converting, so the place is free for others. The player starts again from there
+            self.connection.settimeout(1200)
             chunk = first
             while chunk:
                 self.wfile.write(chunk)
@@ -756,12 +838,12 @@ class Handler(BaseHTTPRequestHandler):
                            bool(b.get("readonly")))
         elif action == "update":
             if name == self.user["name"] and b.get("admin") is False:
-                raise HttpError(400, "You can't remove your own admin rights")
+                raise HttpError(400, "You can’t stop being admin yourself. Another admin has to do it.")
             store.update_user(name, admin=b.get("admin"), readonly=b.get("readonly"),
                               password=b.get("password"))
         elif action == "delete":
             if name == self.user["name"]:
-                raise HttpError(400, "You can't delete your own account")
+                raise HttpError(400, "You can’t remove yourself. Another admin has to do it.")
             store.delete_user(name)
         else:
             raise HttpError(400, "Unknown action")
@@ -785,6 +867,13 @@ class Handler(BaseHTTPRequestHandler):
     def _health_payload(self):
         h = health.load(self.app.store.dir)
         active, history = self.app.alerts.active() if self.app.alerts else ([], [])
+        if self.app.devices and any(a["key"].startswith("device:") for a in active):
+            devs = {v["mac"]: v for v in self.app.devices.list()}
+            active = [dict(a) for a in active]
+            for a in active:
+                v = devs.get(a["key"][7:]) if a["key"].startswith("device:") else None
+                if v:
+                    a["device"] = {k: v.get(k) for k in ("mac", "ip", "name", "kind", "kind_name", "first_seen", "again")}
         return {"health": h, "age": int(time.time() - h["collected_at"]) if h else None,
                 "alerts": active, "resolved": history, "hw": media.HW}
 
@@ -820,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
         ok, detail = self.app.alerts.send("Test notification", "Notifications from Stratum are working.",
                                           "info", force=True)
         if not ok:
-            raise HttpError(502, f"Couldn't send: {detail}")
+            raise HttpError(502, f"Couldn’t send: {detail}")
         self._json({"ok": True})
 
     def admin_action(self):
@@ -846,7 +935,7 @@ class Handler(BaseHTTPRequestHandler):
                          password=passwords.get(a["id"]) if a["login"] else None)
             out.append(a)
         self._json({"apps": out, "docker": data.get("docker"), "job": data.get("job"), "time": data.get("time"),
-                    "waiting": health.app_jobs(self.app.store.dir)})
+                    "waiting": health.app_jobs(self.app.store.dir), "now": int(time.time())})
 
     def apps_request(self):
         b = self._body_json()
@@ -885,7 +974,7 @@ class Handler(BaseHTTPRequestHandler):
                          ("Tailscale" if "tailscale" in p["program"] else ""))
         self._json({"sessions": store.list_sessions(self._cookie()), "events": events, "blocks": sec.blocks(),
                     "ports": ports, "ssh": root.get("ssh"), "firewall_error": root.get("firewall_error"),
-                    "checked": h.get("collected_at"), "my_ip": self._ip(), "checks": self._security_checks(root, up, events)})
+                    "checked": h.get("collected_at"), "now": int(time.time()), "my_ip": self._ip(), "checks": self._security_checks(root, up, events)})
 
     def _security_checks(self, root, up, events):
         out = []
@@ -897,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
                   ("warn", "Automatic security updates are off", "Run <code>sudo stratum update</code> once to turn them on.")))
             if up.get("security"):
                 add("warn", f"{up['security']} security update{'s' if up['security'] != 1 else ''} waiting",
-                    "Install them under Administration.")
+                    "Install them under Settings.")
             if up.get("reboot_required"):
                 add("warn", "A restart is needed", "Some updates only start working after the server restarts.")
         sshd, ssh = root.get("sshd") or {}, root.get("ssh") or {}
@@ -917,12 +1006,12 @@ class Handler(BaseHTTPRequestHandler):
                and time.time() - e["time"] < 30 * 86400}
         if far:
             add("warn", "Someone signed in to Stratum from the internet", "From " + ", ".join(sorted(far)[:3]) +
-                ". If that wasn't you, change your password. Don't open Stratum's port in your router; use Tailscale.")
+                ". If that wasn’t you, change your password. Don’t open Stratum’s port in your router; use Tailscale.")
         admins = [u["name"] for u in self.app.store.list_users() if u["admin"]]
         add(*(("ok", "One admin account", "Fewer admins means fewer passwords that can be guessed.") if len(admins) == 1 else
               ("info", f"{len(admins)} admin accounts", ", ".join(admins) + ". Make sure each of them really needs it.")))
         if root.get("firewall_error"):
-            add("warn", "Blocks only work inside Stratum", "The firewall couldn't be updated: " + root["firewall_error"] + ".")
+            add("warn", "Blocks only work inside Stratum", "The firewall couldn’t be updated: " + root["firewall_error"] + ".")
         return out
 
     def security_change(self):
@@ -934,11 +1023,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ended": store.end_sessions(None, self._cookie())})
         ip = security.valid_ip(b.get("ip"))
         if not ip:
-            raise HttpError(400, "That isn't an address like 192.168.1.20")
+            raise HttpError(400, "That isn’t an address like 192.168.1.20")
         if op == "unblock":
             sec.unblock(ip, me)
         elif op == "block":
-            why = "That is the device you're using now" if ip == self._ip() else security.protected(ip, stats_ips())
+            why = "That is the device you’re using now" if ip == self._ip() else security.protected(ip, stats_ips())
             if why:
                 raise HttpError(400, why)
             hours = b.get("hours")
@@ -949,7 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "Unknown action")
         self._json({"ok": True})
 
-    # ---------------------------------------------------- disk cleaner
+    # ---------------------------------------------------- cleaner
 
     def cleaner_get(self):
         data = self.app.cleaner.status()
@@ -970,7 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
                 disks.append({"dev": 0, "shares": [], "total": u.total, "free": u.free, "used": u.used})
         except OSError:
             pass
-        self._json(dict(data, disks=disks))
+        self._json(dict(data, disks=disks, now=int(time.time())))
 
     def cleaner_scan(self):
         self._body_json()
@@ -1080,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
     def _tv_user(self, tv):
         u = self.app.store.get_user(self.app.players.user(tv) or "")
         if not u:
-            raise HttpError(403, "The account this TV was set up with doesn't exist any more: add the TV again")
+            raise HttpError(403, "The account this TV was set up with doesn’t exist any more: add the TV again")
         return u
 
     def tv_library(self):
@@ -1092,13 +1181,9 @@ class Handler(BaseHTTPRequestHandler):
         out = []
         for i in items:
             k = f"{i['share']}\n{i['path']}"
-            m = _meta_brief(allm.get(k), overview=True) or {}
             p = prog.get(k)
             out.append({"share": i["share"], "path": i["path"], "name": i["name"], "folder": i["folder"], "mtime": i["mtime"],
-                        "title": m.get("title") or os.path.splitext(i["name"])[0], "year": m.get("year"),
-                        "rating": m.get("rating"), "overview": m.get("overview") or "", "poster": bool(m.get("poster")),
-                        "episode": m.get("episode"), "kind": m.get("kind"),
-                        "pos": p["pos"] if p else 0, "dur": p["dur"] if p else 0, "watched_at": p["t"] if p else 0})
+                        "meta": _meta_brief(allm.get(k), overview=True, path=i["path"]), "pos": p["pos"] if p else 0, "dur": p["dur"] if p else 0, "t": p["t"] if p else 0})
         self._json({"tv": self.app.players.name(tv), "user": u["name"], "items": out,
                     "scanning": self.app.library.scanning})
 
@@ -1107,21 +1192,36 @@ class Handler(BaseHTTPRequestHandler):
         u = self._tv_user(tv)
         share = self.app.store.get_share(u, self._arg("share"))
         if not share:
-            raise HttpError(404, "No such share")
-        rel = self._arg("path")
-        if self._arg("poster", "1", False) == "1" and getattr(self.app, "meta", None):
-            poster = self.app.meta.poster_path(share["name"], rel)
-            if poster:
-                return self._send_file(poster, ctype="image/jpeg")
-        path = files.resolve(share["path"], rel)
-        night = bool(self.app.now and self.app.now.is_movie_night())
-        thumb = media.thumbnail(path, "video", self.app.store.cache_dir, cached_only=night) if media.kind(path) == "video" else None
-        if not thumb:
+            raise HttpError(404, "That folder isn’t shared any more.")
+        rel, want = self._arg("path"), self._arg("want", "poster", False)  # poster, still or thumb
+        keep = bool(self._arg("v", "", False))
+        poster = self.app.meta.poster_path(share["name"], rel) if want == "poster" and getattr(self.app, "meta", None) else None
+        if poster:
+            return self._send_file(poster, ctype="image/jpeg", keep=keep)
+        path, cache = files.resolve(share["path"], rel), self.app.store.cache_dir
+        k = media.kind(path)
+        if k not in ("video", "image"):
             raise HttpError(404, "No picture")
-        self._send_file(thumb, ctype="image/jpeg")
+        night = bool(self.app.now and self.app.now.is_movie_night())
+        pic = media.still(path, cache, cached_only=night) if want == "still" and k == "video" else None
+        pic = pic or media.thumbnail(path, k, cache, cached_only=night)
+        if not pic:
+            raise HttpError(404, "No picture")
+        self._send_file(pic, ctype="image/jpeg", keep=keep)
+
+    def tv_info(self):
+        tv = self._tv()
+        u = self._tv_user(tv)
+        share = self.app.store.get_share(u, self._arg("share"))
+        if not share:
+            raise HttpError(404, "That folder isn’t shared any more.")
+        path = files.resolve(share["path"], self._arg("path"))
+        if not os.path.isfile(path):
+            raise HttpError(404, "That file isn’t there any more.")
+        self._json(self._film_info(share, path, u["name"]))
 
     def tv_files(self):
-        """Read-only browsing for the TV's file manager (as the account the TV watches as)."""
+        """Read-only browsing for the Files tab on the TV (as the account the TV watches as)."""
         tv = self._tv()
         u = self._tv_user(tv)
         name = self._arg("share", "", False)
@@ -1136,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"shares": out})
         share = self.app.store.get_share(u, name)
         if not share:
-            raise HttpError(404, "No such share")
+            raise HttpError(404, "That folder isn’t shared any more.")
         path = files.resolve(share["path"], self._arg("path", "", False))
         if not os.path.isdir(path):
             raise HttpError(400, "That is not a folder")
@@ -1148,15 +1248,15 @@ class Handler(BaseHTTPRequestHandler):
         u = self._tv_user(tv)
         share = self.app.store.get_share(u, self._arg("share"))
         if not share:
-            raise HttpError(404, "No such share")
+            raise HttpError(404, "That folder isn’t shared any more.")
         path = files.resolve(share["path"], self._arg("path"))
         if media.kind(path) != "image" or not os.path.isfile(path):
             raise HttpError(400, "Only pictures")
         if os.path.splitext(path)[1].lower() not in media.NATIVE_IMAGE_EXT:
             thumb = media.thumbnail(path, "image", self.app.store.cache_dir)
             if not thumb:
-                raise HttpError(415, "This picture format can't be shown")
-            return self._send_file(thumb, ctype="image/jpeg")
+                raise HttpError(415, "This picture format can’t be shown")
+            return self._send_file(thumb, ctype="image/jpeg", keep=bool(self._arg("v", "", False)))
         self._send_file(path)
 
     def tv_play(self):
@@ -1165,14 +1265,14 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body_json()
         share = self.app.store.get_share(u, b.get("share"))
         if not share:
-            raise HttpError(404, "No such share")
+            raise HttpError(404, "That folder isn’t shared any more.")
         self._cast_to(tv, u["name"], share, b.get("path", ""), b.get("resume"))
         self._json({"ok": True})
 
     def _cast_to(self, tv, user_name, share, rel_in, resume):
         abs_path = files.resolve(share["path"], rel_in)
         if not os.path.isfile(abs_path):
-            raise HttpError(404, "That file isn't there any more")
+            raise HttpError(404, "That file isn’t there any more.")
         rel = files.rel_of(share["path"], abs_path)
         name = os.path.basename(abs_path)
         token = self.app.players.new_cast(user_name, share["name"], rel, abs_path, name, tv)
@@ -1184,7 +1284,8 @@ class Handler(BaseHTTPRequestHandler):
             resume = max(0.0, float(resume or 0))
         except (TypeError, ValueError):
             resume = 0.0
-        info = {"colors": _theme_colors(self.app.store.config.data.get("theme")), "subs": [], "sub": "", "next": None}
+        theme = self.app.store.config.data.get("theme")
+        info = {"colors": _theme_colors(theme), "look": theme or "", "subs": [], "sub": "", "next": None}
         for s in media.find_subtitles(abs_path):
             f = os.path.join(os.path.dirname(abs_path), s["file"])
             st = self.app.players.new_cast(user_name, share["name"], files.rel_of(share["path"], f), f, s["file"], tv)
@@ -1194,7 +1295,8 @@ class Handler(BaseHTTPRequestHandler):
                                  "lang": lang, "label": " ".join(p for p in parts if p != lang)})
         _, clean, year, episode = parse_name(rel)
         title = title or (string.capwords(clean) if clean.isupper() or clean.islower() else clean)
-        info["sub"] = " · ".join(str(x) for x in ((m or {}).get("episode") or episode, (m or {}).get("year") or year) if x)
+        ep = re.fullmatch(r"S(\d+)E(\d+)", (m or {}).get("episode") or episode or "", re.I)
+        info["sub"] = "    ".join(str(x) for x in (f"Season {int(ep[1])}, episode {int(ep[2])}" if ep else "", (m or {}).get("year") or year) if x)
         if episode:
             info["next"] = self._next_episode(user_name, share, rel)
         try:
@@ -1313,7 +1415,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         self._json({"disks": disks, "age": int(time.time() - h["collected_at"]) if h else None,
                     "error": h.get("storage", {}).get("error") if isinstance(h.get("storage"), dict) else None,
-                    "status": health.storage_status(self.app.store.dir)})
+                    "status": health.storage_status(self.app.store.dir), "now": int(time.time())})
 
     def storage_request(self):
         b = self._body_json()
@@ -1324,7 +1426,7 @@ class Handler(BaseHTTPRequestHandler):
         if op in ("format", "attach"):
             name = str(b.get("name", "")).strip()
             if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,31}$", name):
-                raise HttpError(400, "Names use letters, digits, spaces, - or _ (max 32)")
+                raise HttpError(400, "Use letters, numbers, spaces, - or _ in the name, at most 32 characters.")
             try:
                 req.update(device=str(b["device"]), serial=str(b.get("serial") or ""), size=int(b["size"]),
                            name=name, media=bool(b.get("media")), part=str(b.get("part") or ""))
@@ -1333,14 +1435,14 @@ class Handler(BaseHTTPRequestHandler):
         if op == "format":
             # Erasing needs the admin's password and the disk's name typed out.
             if not self.app.store.verify(self.user["name"], str(b.get("password", ""))):
-                raise HttpError(403, "Wrong password")
+                raise HttpError(403, "That isn’t your password. Try again.")
             if str(b.get("confirm", "")).strip() != req["device"].rsplit("/", 1)[-1]:
-                raise HttpError(400, "Type the disk's name exactly to confirm")
+                raise HttpError(400, "Type the name of the disk exactly as it is shown.")
         if op == "detach":
             req["mount"] = str(b.get("mount", ""))
         st = health.storage_status(self.app.store.dir)
         if st and st.get("state") in ("queued", "running") and time.time() - st.get("time", 0) < 3600:
-            raise HttpError(409, "Another disk operation is still running")
+            raise HttpError(409, "The server is still busy with another disk. Try again when that is done.")
         rid = health.request_storage(self.app.store.dir, req)
         print(f"storage: admin '{self.user['name']}' requested {op} on {req.get('device') or req.get('mount')}", flush=True)
         self._json({"ok": True, "id": rid})
@@ -1352,7 +1454,7 @@ class Handler(BaseHTTPRequestHandler):
         p = self.app.meta.poster_path(share["name"], files.rel_of(share["path"], path))
         if not p:
             raise HttpError(404, "No poster")
-        self._send_file(p, ctype="image/jpeg")
+        self._send_file(p, ctype="image/jpeg", keep=self._arg("v", "", False) == os.path.basename(p)[:10])
 
     def media_meta(self):
         share, path = self._target()
@@ -1374,7 +1476,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             m = self.app.meta.fix(share["name"], rel, title, year, b.get("kind"))
         except Exception as e:
-            raise HttpError(502, f"Couldn't look it up: {e}")
+            raise HttpError(502, f"Couldn’t look it up: {e}")
         self._json({"meta": m})
 
     def media_meta_remove(self):
@@ -1408,9 +1510,10 @@ class Handler(BaseHTTPRequestHandler):
             start = max(float(b.get("t") or 0), 0.0)
         except (TypeError, ValueError):
             start = 0.0
-        self.app.hls.stop_user_path(self.user["name"], path)
+        viewer = self.user["name"] + "\n" + hashlib.sha256((self._cookie() or "").encode()).hexdigest()  # two devices can watch the same film
+        self.app.hls.replace(viewer, path)
         try:
-            sid = self.app.hls.start(self.user["name"], path, start, media.probe(path))
+            sid = self.app.hls.start(self.user["name"], path, start, media.probe(path), viewer)
         except HlsBusy as e:
             raise HttpError(503, str(e))
         except RuntimeError as e:
@@ -1454,7 +1557,7 @@ class Handler(BaseHTTPRequestHandler):
         share = self._share(b.get("share"))
         path = files.resolve(share["path"], b.get("path", ""))
         if not os.path.isfile(path):
-            raise HttpError(404, "File not found")
+            raise HttpError(404, "That file isn’t there any more.")
         rel = files.rel_of(share["path"], path)
         k = media.kind(path)
         if k not in ("video", "audio"):
@@ -1476,7 +1579,7 @@ class Handler(BaseHTTPRequestHandler):
         self.app.now.heartbeat(self.user["name"], client, {
             "share": share["name"], "path": rel, "name": os.path.basename(rel), "folder": os.path.dirname(rel),
             "kind": k, "pos": pos, "dur": dur, "paused": bool(b.get("paused")), "cover": cover,
-            "device": device_name(self.headers.get("User-Agent", ""))})
+            "device": device_name(self.headers.get("User-Agent", "")).split(", ")[0]})
         self._json({"ok": True, "movie_night": self.app.now.movie_night()})
 
     def playing_stopped(self):
@@ -1487,8 +1590,8 @@ class Handler(BaseHTTPRequestHandler):
     def now_get(self):
         m = getattr(self.app, "meta", None)
         self._json({"now": [dict({k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused",
-                                                       "folder", "share", "path", "via")},
-                                 meta=_meta_brief(m.get(v["share"], v["path"])) if m else None)
+                                                       "folder", "share", "path", "cover", "via")},
+                                 meta=_meta_brief(m.get(v["share"], v["path"]), path=v["path"] if v["kind"] == "video" else None) if m else None)
                             for v in self.app.now.current()],
                     "movie_night": self.app.now.movie_night()})
 
@@ -1543,6 +1646,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, "Unknown action")
         except ValueError as e:
             raise HttpError(400, str(e))
+        if self.app.alerts and a in ("known", "forget", "all_known", "disable"):
+            self.app.alerts.drop("device:" + mac if a in ("known", "forget") else "device:")
         self.devices_get()
 
     # ---------------------------------------------------- terminal
@@ -1600,14 +1705,14 @@ class Handler(BaseHTTPRequestHandler):
         data["library"] = self.app.library.counts()
         data["version"] = VERSION
         hp = self._health_payload()
-        data["alerts"] = [{k: a[k] for k in ("severity", "title")} for a in hp["alerts"] if not a.get("dismissed")]
+        data["alerts"] = [{k: a.get(k) for k in ("key", "severity", "title", "message", "since")} for a in hp["alerts"] if not a.get("dismissed")]
         h = hp["health"] or {}
         data["disk_health"] = [{k: d.get(k) for k in ("device", "model", "status", "life_left", "temp")}
                                for d in (h.get("smart") or {}).get("disks", [])]
         u = h.get("updates") or {}
         data["updates"] = {k: u.get(k) for k in ("auto", "pending", "security", "reboot_required")}
         data["now"] = [dict({k: v.get(k) for k in ("name", "kind", "user", "device", "pos", "dur", "paused", "folder", "via")},
-                            meta=_meta_brief(self.app.meta.get(v["share"], v["path"]), overview=True) if getattr(self.app, "meta", None) else None)
+                            meta=_meta_brief(self.app.meta.get(v["share"], v["path"]), overview=True, path=v["path"] if v["kind"] == "video" else None) if getattr(self.app, "meta", None) else None)
                        for v in (self.app.now.current() if self.app.now else [])]
         data["movie_night"] = self.app.now.movie_night() if self.app.now else {"on": False}
         if self.app.energy:
@@ -1641,7 +1746,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "Nothing playing")
         share = self.app.store.get_share({"name": "", "admin": True, "readonly": True}, item["share"])
         if not share:
-            raise HttpError(404, "No such share")
+            raise HttpError(404, "That folder isn’t shared any more.")
         poster = self.app.meta.poster_path(item["share"], item["path"]) if getattr(self.app, "meta", None) else None
         if poster:
             return self._send_file(poster, ctype="image/jpeg")
@@ -1678,14 +1783,17 @@ class Handler(BaseHTTPRequestHandler):
         self.admin_panels()
 
 
-def _meta_brief(m, overview=False):
+def _meta_brief(m, overview=False, path=None):
+    if not m and path:  # not looked up yet: at least a clean title from the file name
+        kind, title, _, episode = parse_name(path)
+        m = {"query": title, "episode": episode, "kind": kind}
     if not m or m.get("status") != "ok":
         q = m.get("query") if m else None
         if q and q.isupper():  # from an ALL-CAPS file name: "RUSH HOUR" -> "Rush Hour"
             q = string.capwords(q.lower())
         return {"title": q, "episode": m.get("episode"), "kind": m.get("kind")} if m else None
     out = {k: m.get(k) for k in ("title", "year", "rating", "kind", "episode", "source")}
-    out["poster"] = bool(m.get("poster"))
+    out["poster"] = (m.get("poster") or "")[:10] or False  # which one: a new poster gets a new address
     if overview:
         out["overview"] = (m.get("overview") or "")[:400]
     return out
@@ -1698,24 +1806,23 @@ _THEME_CSS = {}
 
 
 def _theme_colors(theme):
-    """The shared theme's colours for the TV player's menu (only plain #rrggbb ones; it has defaults)."""
+    """The shared theme's colours for the menu over a film on the TV (plain #rrggbb ones; the menu has defaults for the rest)."""
     if not _THEME_CSS:
-        _THEME_CSS[""] = ""
         try:
             with open(os.path.join(STATIC_DIR, "themes.css"), encoding="utf-8") as f:
-                for m in re.finditer(r'html\[data-theme="(\w+)"\]\{(--[^}]*)\}', f.read()):
-                    _THEME_CSS[m.group(1)] = m.group(2)
+                css = f.read()
+            for m in re.finditer(r"(?::root|html\[data-theme=(\w+)\])\{([^}]*)\}", css):
+                _THEME_CSS.setdefault(m.group(1) or "", m.group(2))
         except OSError:
-            pass
-    css, out = _THEME_CSS.get(theme or "", ""), {}
+            _THEME_CSS[""] = ""
+    css, base, out = _THEME_CSS.get(theme or "", ""), _THEME_CSS.get("", ""), {}
     for var, name in (("accent", "accent"), ("accent-ink", "ink"), ("panel", "panel"), ("text", "text"), ("dim", "dim")):
-        m = re.search(r"--%s:\s*#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\s*(?:;|$)" % var, css)
-        if m:
-            h = m.group(1)
-            out[name] = "#" + (h if len(h) == 6 else "".join(c * 2 for c in h))
-    if "panel" not in out and "text" in out:  # see-through panel: use the page's background instead
-        m = re.search(r"--bg:\s*#([0-9a-fA-F]{6})", css)
-        out["panel"] = "#" + m.group(1) if m else "#10141a"
+        for text in (css, base):
+            m = re.search(r"--%s:\s*#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\s*(?:;|$)" % var, text)
+            if m:
+                h = m.group(1)
+                out[name] = "#" + (h if len(h) == 6 else "".join(c * 2 for c in h))
+                break
     return out
 
 
@@ -1754,7 +1861,7 @@ def external_playing(app):
         out.append({"share": it["share"], "path": it["rel"], "name": os.path.basename(it["rel"]),
                     "folder": os.path.dirname(it["rel"]), "kind": k, "pos": pos, "dur": dur,
                     "paused": bool(it.get("paused")), "user": "", "via": it["via"],
-                    "device": (device + " · " if device else "") + ("VLC / network drive" if it["via"] == "network drive" else "TV media player"),
+                    "device": device,
                     "started": it["first_seen"], "external": True})
     return out
 

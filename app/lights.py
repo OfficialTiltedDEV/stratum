@@ -92,7 +92,7 @@ class Publisher:
 def status(data_dir):
     st = _read_json(os.path.join(data_dir, STATUS_FILE)) or {}
     if st and time.time() - st.get("t", 0) > 30:
-        st = {"error": "the light service isn't running (sudo systemctl status stratum-lights)"}
+        st = {"error": "the light service isn’t running (sudo systemctl status stratum-lights)"}
     return st
 
 
@@ -130,7 +130,7 @@ class Light:
             from liquidctl import find_liquidctl_devices
             from liquidctl.driver import asetek
         except ImportError:
-            raise RuntimeError("liquidctl isn't installed (sudo apt install liquidctl)")
+            raise RuntimeError("liquidctl isn’t installed (sudo apt install liquidctl)")
         for d in find_liquidctl_devices():
             if isinstance(d, asetek._ModernBase690Lc):  # Corsair H80i GT / H100i GTX / H110i GTX / v2, EVGA CLC...
                 d.connect()

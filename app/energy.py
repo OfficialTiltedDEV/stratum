@@ -96,7 +96,7 @@ class Energy:
                 self.prices[k] = self._fetch_day(day, s["area"])
                 self.price_error = ""
             except Exception as e:
-                self.price_error = f"Couldn't get prices for {k}: {e}"
+                self.price_error = f"Couldn’t get prices for {k}: {e}"
         for k in list(self.prices):
             if k < (now.date() - dt.timedelta(days=1)).isoformat():
                 del self.prices[k]
